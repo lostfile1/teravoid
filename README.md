@@ -612,3 +612,10 @@ rank the first time it starts.
 - `client/creatures.gd` how the animals are drawn
 - `client/landmarks.gd` how the landmarks are drawn
 - `client/terrain.gd`, `client/objects.gd`, `client/avatar.gd`, `client/net.gd`
+
+## Licence
+
+TeraVoid is released under the MIT licence: see `LICENSE`.
+
+The Lua interpreter in `server/internal/lua/` is GopherLua, also MIT, with
+its own licence file in that folder.
