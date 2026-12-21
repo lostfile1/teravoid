@@ -1,0 +1,291 @@
+extends RefCounted
+## Example programs offered in a computer's editor (Examples menu).
+## Each is [title, Lua source]. Keep them free of backslashes.
+
+const LIST := [
+	["Hello: a counter", """-- counts once a second
+local n = 0
+while true do
+  n = n + 1
+  cls()
+  print("hello", n)
+  sleep(1)
+end
+"""],
+	["Blink a lamp", """-- Wire a lamp to this computer with the wire tool (key 8), then run.
+local lamp = ports()[1]
+if not lamp then
+  print("wire a lamp to me first")
+  stop()
+end
+while true do
+  out(lamp, 1)
+  sleep(0.5)
+  out(lamp, 0)
+  sleep(0.5)
+end
+"""],
+	["Greet when a switch is pressed", """-- Wire a switch to this computer, then press E on the switch.
+local sw = ports()[1]
+if not sw then
+  print("wire a switch to me first")
+  stop()
+end
+local last = signal(sw)
+local count = 0
+while true do
+  local now = signal(sw)
+  if now ~= last then
+    last = now
+    count = count + 1
+    cls()
+    print("Hello! press", count)
+    say("Hello!")
+    beep(660, 0.1)
+  end
+  sleep(0.1)
+end
+"""],
+	["Automatic door", """-- Wire a door to this computer. It opens when someone comes close.
+local door = ports()[1]
+if not door then
+  print("wire a door to me first")
+  stop()
+end
+while true do
+  local d = near()
+  local open = d >= 0 and d < 6
+  out(door, open and 1 or 0)
+  cls()
+  print(open and "open" or "closed")
+  if d >= 0 then print(math.floor(d), "m away") end
+  sleep(0.2)
+end
+"""],
+	["Draw: a clock", """-- a clock face drawn with line()
+local function hand(angle, length)
+  local a = angle - math.pi / 2
+  line(50, 50, 50 + math.cos(a) * length, 50 + math.sin(a) * length)
+end
+
+while true do
+  local t = os.date("*t")
+  cls()
+  color(0)
+  for i = 0, 11 do
+    local a = i / 12 * 2 * math.pi
+    line(50 + math.cos(a) * 40, 50 + math.sin(a) * 40,
+         50 + math.cos(a) * 45, 50 + math.sin(a) * 45)
+  end
+  color(2)
+  hand((t.hour % 12 + t.min / 60) / 12 * 2 * math.pi, 22)
+  color(3)
+  hand(t.min / 60 * 2 * math.pi, 32)
+  color(1)
+  hand(t.sec / 60 * 2 * math.pi, 38)
+  sleep(1)
+end
+"""],
+	["Draw: a bouncing ball", """-- a ball bouncing around the screen
+local x, y, dx, dy = 30, 40, 2.3, 1.7
+local function ball(cx, cy, r)
+  local px, py = cx + r, cy
+  for i = 1, 12 do
+    local a = i / 12 * 2 * math.pi
+    local nx, ny = cx + math.cos(a) * r, cy + math.sin(a) * r
+    line(px, py, nx, ny)
+    px, py = nx, ny
+  end
+end
+
+while true do
+  x, y = x + dx, y + dy
+  if x < 6 or x > 94 then dx = -dx beep(440, 0.03) end
+  if y < 6 or y > 94 then dy = -dy beep(330, 0.03) end
+  cls()
+  color(4)
+  line(0, 0, 100, 0) line(100, 0, 100, 100)
+  line(100, 100, 0, 100) line(0, 100, 0, 0)
+  color(1)
+  ball(x, y, 5)
+  sleep(0.05)
+end
+"""],
+	["Game: fly a ship from a terminal", """-- Place a terminal, press E on it and type: game
+-- Sit at the terminal (E), then steer with the arrow keys. Space fires.
+name("game")
+local x, y = 50, 80
+local shots, score = {}, 0
+local target = math.random(10, 90)
+while true do
+  -- held keys move smoothly; key() catches single presses
+  if keydown("left") then x = math.max(5, x - 2) end
+  if keydown("right") then x = math.min(95, x + 2) end
+  local pressed = key()
+  if pressed == "space" then
+    shots[#shots + 1] = { x = x, y = y - 4 }
+    beep(880, 0.03)
+  end
+  cls()
+  color(0, 255, 255)
+  line(x - 4, y + 3, x, y - 4) line(x, y - 4, x + 4, y + 3) line(x + 4, y + 3, x - 4, y + 3)
+  color(255, 85, 0)
+  circle(target, 12, 4)
+  color(255, 255, 0)
+  for i = #shots, 1, -1 do
+    local s = shots[i]
+    s.y = s.y - 4
+    line(s.x, s.y, s.x, s.y + 3)
+    if s.y < 16 and math.abs(s.x - target) < 5 then
+      score = score + 1
+      target = math.random(10, 90)
+      beep(220, 0.1)
+      table.remove(shots, i)
+    elseif s.y < 0 then
+      table.remove(shots, i)
+    end
+  end
+  color(255, 255, 255)
+  text(3, 3, "SCORE " .. score, 6)
+  sleep(0.05)
+end
+"""],
+	["Draw: colours, shapes and letters", """-- everything the screen can draw
+screen(60, 20)            -- more room for text: 60 columns, 20 rows
+print("a 60 x 20 text screen")
+local t = 0
+while true do
+  cls()
+  print("colours, shapes and letters")
+  for i = 0, 11 do          -- a rainbow of the 64 colours
+    local a = i / 12 * 2 * math.pi + t
+    color(128 + 127 * math.sin(a), 128 + 127 * math.sin(a + 2.1), 128 + 127 * math.sin(a + 4.2))
+    rect(6 + i * 7.4, 22, 6, 10)
+  end
+  color("#ff2e97")
+  circle(25, 60, 14)
+  color("#00e5ff")
+  circle(25, 60, 9)
+  color(255, 255, 0)
+  text(48, 48, "TERAVOID", 10)
+  color(170, 170, 255)
+  text(48, 64, "text(x, y, words, size)", 4)
+  t = t + 0.2
+  sleep(0.1)
+end
+"""],
+	["Two computers talking", """-- Run this on two computers. Change the two names on the second one
+-- so that each sends to the other.
+local me, other = "ping", "pong"
+name(me)
+local n = 0
+while true do
+  send(other, me .. " " .. n)
+  local msg, from = recv(2)
+  cls()
+  if msg then
+    print(from .. " says:")
+    print(msg)
+  else
+    print("nobody is answering")
+    print("as '" .. other .. "' yet")
+  end
+  n = n + 1
+  sleep(1)
+end
+"""],
+	["Coroutines: two jobs taking turns", """-- two jobs that take turns, each a coroutine
+local function job(label, pause)
+  return coroutine.wrap(function()
+    local n = 0
+    while true do
+      n = n + 1
+      print(label, n)
+      for _ = 1, pause do coroutine.yield() end
+    end
+  end)
+end
+
+local jobs = { job("fast", 1), job("slow", 3) }
+while true do
+  for _, step in ipairs(jobs) do step() end
+  sleep(0.5)
+end
+"""],
+	["Use a module from a disk", """-- Place a disk within 16 m, press E on it and write:
+--
+--   -- module: greet
+--   local M = {}
+--   function M.hello(who) return "hello, " .. who end
+--   return M
+--
+-- Then run this.
+local ok, greet = pcall(require, "greet")
+if not ok then
+  print("no disk called greet nearby")
+  stop()
+end
+print(greet.hello("world"))
+"""],
+	["Wildlife: a feeder that counts visitors", """-- Calls critters and fish over, shows what is near, and beeps for each
+-- new arrival. Wire a lamp to light it while animals are close.
+local lamp = ports()[1]
+local seen = 0
+local last = 0
+while true do
+  lure()
+  local n = creatures()
+  local dist, kind = creature()
+  if n > last then
+    seen = seen + (n - last)
+    beep(880, 0.05)
+  end
+  last = n
+  cls()
+  print("animals near:", n)
+  if dist then print("nearest:", kind, math.floor(dist), "m") end
+  print("arrivals so far:", seen)
+  if lamp then out(lamp, n > 0 and 1 or 0) end
+  sleep(1)
+end
+"""],
+	["Weather station", """-- The weather is the server's own load: calm when it is idle, a storm
+-- when it is busy. Wire a lamp to warn of storms.
+local lamp = ports()[1]
+local was = ""
+while true do
+  local level, word = weather()
+  cls()
+  print("weather:", word)
+  print("server load:", math.floor(level * 100), "%")
+  color(level > 0.45 and 1 or 2)
+  line(5, 80, 5 + level * 90, 80)   -- a bar that grows with the load
+  line(5, 84, 95, 84)
+  if word ~= was then
+    if was ~= "" then say("The weather turns " .. word .. ".") end
+    was = word
+  end
+  if lamp then out(lamp, level > 0.45 and 1 or 0) end
+  sleep(2)
+end
+"""],
+	["Remember things through restarts", """-- store() keeps values when the server restarts
+local visits = tonumber(fetch("visits")) or 0
+visits = visits + 1
+store("visits", visits)
+print("this program has been")
+print("started " .. visits .. " times")
+"""],
+]
+
+const DISK_TEMPLATE := """-- module: mylib
+-- The first line names this disk. A computer within 16 m loads it with:
+--   local mylib = require("mylib")
+local M = {}
+
+function M.double(x)
+  return x * 2
+end
+
+return M
+"""

@@ -1,0 +1,17 @@
+config_version=5
+
+[application]
+
+config/name="TeraVoid"
+run/main_scene="res://main.tscn"
+config/features=PackedStringArray("4.3", "GL Compatibility")
+
+[audio]
+
+driver/enable_input=true
+
+[rendering]
+
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.mobile="gl_compatibility"
+anti_aliasing/quality/msaa_3d=2

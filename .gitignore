@@ -1,0 +1,18 @@
+# the server's world, keys and journal: never commit these
+data/
+server/data/
+*.pem
+
+# builds
+server/server
+server/teravoid-server
+*.exe
+
+# Godot's caches and per-machine files
+.godot/
+*.uid
+*.import
+export_presets.cfg
+
+# big media
+*.mp4
