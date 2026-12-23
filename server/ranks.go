@@ -42,6 +42,8 @@ var permList = [][2]string{
 	{"claims", "build in and remove other people's plots, with no limit on their own"},
 	{"inspect", "/inspect: see who changed what around them"},
 	{"rollback", "/rollback: undo one player's changes"},
+	{"motd", "/motd set and /rules set: change the welcome message and the rules"},
+	{"builds", "delete other people's shared builds with /builds delete"},
 	{"setspawn", "/setspawn: move the place where new players appear"},
 	{"rank", "give ranks and change them with /rank (never beyond their own rank)"},
 	{"*", "everything, including anything added later"},

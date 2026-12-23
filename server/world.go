@@ -865,6 +865,18 @@ func (s *server) command(p *player, text string) {
 		return
 	}
 	switch f[0] {
+	case "/motd", "/rules":
+		s.noticeCommand(p, f, text)
+		return
+	case "/builds":
+		s.buildsCommand(p, f)
+		return
+	case "/key":
+		s.tell(p, "your key: "+p.fp)
+		s.tell(p, "a server's owner makes you an admin for good by writing its first 16 characters ("+p.fp[:16]+") after  owner =  in server.conf")
+		return
+	}
+	switch f[0] {
 	case "/tp":
 		if !s.allowTP && !s.can(p, "*") {
 			s.tell(p, "teleporting is turned off on this server")
@@ -1088,6 +1100,7 @@ func (s *server) command(p *player, text string) {
 		s.tell(p, "server commands: /spawn, /tp <chunk x> <chunk z>, /who, /gates, /claim [size], /unclaim, /trust <name>, /untrust <name>, /plot, /protect [chunks], /unprotect, /kick <id>, /clearavatar <id>")
 		s.tell(p, "exploring: /achievements, /landmarks, /journey      letters: /mail, /mail <name#tag> <message>")
 		s.tell(p, "ranks: /rank shows yours and the others, /perms what a rank can be allowed")
+		s.tell(p, "this server: /motd, /rules, /key      shared builds: /builds, /bp share <name>, /bp get <name>")
 		if s.can(p, "inspect") || s.can(p, "rollback") {
 			s.tell(p, "griefing: /inspect [metres] shows who changed what around you; /rollback <name#tag> <30m|6h|2d> [near] undoes one player's changes")
 		}

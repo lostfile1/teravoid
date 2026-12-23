@@ -9,7 +9,7 @@ import (
 // str = u16 length + UTF-8. obj = u32 id, u8 kind, i16 x,y,z, u8 rot,
 // u8 sx,sy,sz, u8 color, u16 channel, str text.
 const (
-	ProtoVersion   = 16
+	ProtoVersion   = 17
 	MaxClientFrame = 70 * 1024
 
 	// client -> server
@@ -19,7 +19,7 @@ const (
 	MsgChat        = 0x04 // str text ("/..." = server command)
 	MsgAuth        = 0x05 // str signature of the challenge
 	MsgEdit        = 0x06 // i64 cx, i64 cz, f32 x, f32 z, u8 mode (1 raise 2 lower 3 flatten 4 smooth 5 clear plants 6 regrow), f32 radius, f32 strength
-	MsgPlace       = 0x07 // i64 cx, i64 cz, obj (id ignored)
+	MsgPlace       = 0x07 // i64 cx, i64 cz, obj (id ignored); optionally followed by u32 paste group (0 = none), u8 n, n x u16 ports
 	MsgRemove      = 0x08 // i64 cx, i64 cz, u32 id
 	MsgUse         = 0x09 // i64 cx, i64 cz, u32 id
 	MsgSetCh       = 0x16 // i64 cx, i64 cz, u32 id, u16 channel (a device: move to that channel, 0 = unwired; a computer: add or drop that port, 0 = drop all)
@@ -34,6 +34,8 @@ const (
 	MsgUndo        = 0x11 // undo your last build, removal, paste or brush stroke
 	MsgPing        = 0x12 // instead of Hello: ask who is home, then the server hangs up
 	MsgSecure      = 0x20 // the first thing a client sends: start encryption. The server answers MsgCert, then both sides switch to TLS
+	MsgBuildPut    = 0x21 // str name, u32 total bytes, u32 offset, then the bytes of this part: share a blueprint with the server
+	MsgBuildGet    = 0x22 // str name: ask for a shared blueprint
 	MsgVoice       = 0x13 // u16 n, n bytes of mu-law speech at 16 kHz
 	MsgDirAnnounce = 0x14 // to a directory: str public address of a game server to list
 	MsgDirList     = 0x15 // to a directory: ask for its list
@@ -66,6 +68,7 @@ const (
 	MsgWeather    = 0x9A // u8 level: 0 calm .. 255 tempest, from the server's own load
 	MsgRank       = 0x9B // u32 id, str rank prefix, u8 r, u8 g, u8 b: what to write above a player
 	MsgCert       = 0xA0 // str certificate (PEM): the server's identity, sent unencrypted in answer to MsgSecure
+	MsgBuildData  = 0xA1 // str name, str author, u32 n, n bytes: a shared blueprint (the text of a .tvbp file)
 	MsgCreatures  = 0x97 // u8 chunks, each: i64 cx, i64 cz, u8 n, n x (u8 kind, i16 x, i16 y, i16 z in 1/16 m, u8 heading, u8 state)
 )
 

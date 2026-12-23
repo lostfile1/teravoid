@@ -1,0 +1,53 @@
+# TeraVoid as a system service: starts on boot, restarts if it ever stops,
+# and saves the world when it is shut down.
+#
+#   sudo ./deploy/install.sh        (from the server folder) does all of this:
+#     - builds the server and puts it in /usr/local/bin/teravoid-server
+#     - copies this file to /etc/systemd/system/teravoid.service
+#     - starts it now and on every boot
+#
+# The world, settings and backups live in /var/lib/teravoid.
+#   settings:   sudo nano /var/lib/teravoid/server.conf   then   sudo systemctl restart teravoid
+#   what it says:   journalctl -u teravoid -f
+#
+# A service has no terminal to type "admin 1" into. Join once, type /key in
+# the game, and put the first 16 characters after  owner =  in server.conf.
+
+[Unit]
+Description=TeraVoid game server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/teravoid-server -data /var/lib/teravoid
+WorkingDirectory=/var/lib/teravoid
+Restart=on-failure
+RestartSec=5
+
+# the server saves the world when asked to stop; give it time to finish
+KillSignal=SIGTERM
+TimeoutStopSec=90
+
+# its own user, made up by systemd, that owns nothing but the data folder
+DynamicUser=yes
+StateDirectory=teravoid
+StateDirectoryMode=0750
+
+# it needs the network and its data folder, and nothing else
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

@@ -261,6 +261,10 @@ func (s *server) handle(conn net.Conn) {
 	w.u64(s.seed)
 	p.send(w.done())
 	p.send(weatherMsg(s.weather.sent))
+	s.crownOwner(p)
+	for _, line := range s.welcome() {
+		s.tell(p, line)
+	}
 	s.mailNotice(p)
 	joinMsg := func(o *player) []byte {
 		m := newMsg(MsgJoin)
@@ -488,15 +492,42 @@ func (s *server) handle(conn net.Conn) {
 			}
 			s.mu.Unlock()
 
+		case MsgBuildPut:
+			name := r.str()
+			total, offset := r.u32(), r.u32()
+			part := append([]byte(nil), r.b...)
+			if r.bad || !bucket(&p.acts, &p.lastAct, actBurst, actPerSec) {
+				continue
+			}
+			s.mu.Lock()
+			s.buildPart(p, name, total, offset, part)
+			s.mu.Unlock()
+
+		case MsgBuildGet:
+			name := r.str()
+			if r.bad || !bucket(&p.acts, &p.lastAct, actBurst, actPerSec) {
+				continue
+			}
+			s.mu.Lock()
+			s.buildFetch(p, name)
+			s.mu.Unlock()
+
 		case MsgPlace, MsgRemove, MsgUse, MsgSetText:
 			cx, cz := r.i64(), r.i64()
 			var o Object
 			var id uint32
 			var action uint8
 			var text string
+			var group uint32
 			switch t {
 			case MsgPlace:
 				o = r.obj()
+				if len(r.b) >= 5 { // pasted from a blueprint: its paste group and the piece's wired ports
+					group = r.u32()
+					for n := int(r.u8()); n > 0 && len(o.Ports) < 16 && len(r.b) >= 2; n-- {
+						o.Ports = append(o.Ports, r.u16())
+					}
+				}
 			case MsgSetText:
 				id, action, text = r.u32(), r.u8(), r.str()
 			default:
@@ -515,6 +546,13 @@ func (s *server) handle(conn net.Conn) {
 					if s.allowed(p, "build") {
 						if (o.Kind == KindComputer || o.Kind == KindDisk) && !s.can(p, "program") {
 							o.Text = "" // a rank that may not program cannot bring a program along with the piece
+						}
+						if o.Kind != KindComputer && !isLogic(o.Kind) {
+							o.Ports = nil // only computers and logic gates have ports
+						}
+						o.Ch = s.pasteChannel(p, group, o.Ch)
+						for i := range o.Ports {
+							o.Ports[i] = s.pasteChannel(p, group, o.Ports[i])
 						}
 						s.place(p, cx, cz, o)
 					}

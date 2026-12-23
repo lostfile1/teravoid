@@ -333,6 +333,15 @@ func _ready() -> void:
 		# with a program open, a dropped .lua or .txt file is a program; otherwise it is an avatar
 		if editor.visible and _ed_is_code() and files[0].get_extension().to_lower() in ["lua", "txt"]:
 			_ed_load_file(files[0])
+		elif files[0].get_extension().to_lower() == "tvbp":  # blueprints someone handed you
+			for path in files:
+				if path.get_extension().to_lower() != "tvbp":
+					continue
+				var got: Array = _bp_import(path.get_file().get_basename(), FileAccess.get_file_as_string(path))
+				if got[0] == "":
+					_say("* %s is not a blueprint" % path.get_file())
+				else:
+					_say("* added the blueprint '%s' (%d pieces). In a world, stand where you want it and type:  /bp paste %s" % [got[0], got[1], got[0]])
 		else:
 			_set_avatar(files[0]))
 	_load_settings()
@@ -1314,6 +1323,7 @@ func _on_disconnected(reason: String) -> void:
 	map_view.visible = false
 	ambient.stop()
 	place_queue.clear()
+	share_queue.clear()
 	ghost.visible = false
 	ring.visible = false
 	if not status.text.begins_with("server:"):
@@ -1492,6 +1502,15 @@ func _on_message(type: int, sp: StreamPeerBuffer) -> void:
 			_say("* %s: %s" % [["achievement", "discovered", "notice", "mail"][clampi(toast_kind, 0, 3)], toast_title])
 		Net.WEATHER:
 			weather_target = sp.get_u8() / 255.0
+		Net.BUILD_DATA:  # a shared blueprint, asked for with /bp get
+			var b_name := Net.get_str(sp)
+			var b_author := Net.get_str(sp)
+			var b_size := sp.get_u32()
+			var got: Array = _bp_import(b_name, sp.get_data(b_size)[1].get_string_from_utf8() if b_size > 0 else "")
+			if got[0] == "":
+				_say("* that shared build could not be read")
+			else:
+				_say("* got '%s' by %s: %d pieces. Stand where you want it and type:  /bp paste %s" % [got[0], b_author, got[1], got[0]])
 		Net.RANK:  # what to write above someone's name
 			var rid := sp.get_u32()
 			var rprefix := Net.get_str(sp)
@@ -3543,6 +3562,8 @@ func _chat_submitted(text: String) -> void:
 			_say("* computers run Lua: E opens the editor (examples, find, .lua files); a disk piece holds a module for require()")
 			_say("* /tp /fly /tool /piece /size /ch /text /brush /place /remove /use /raise /lower /flatten /smooth")
 			_say("* /clear /regrow /plants /undo /bp /edit /map /avatar (/avatar clips) /demo   sound: /thunder /steps /ambient /nature, /volume")
+			_say("* builds to share: /bp save <name>, /bp share <name>, /bp shared, /bp get <name>, /bp paste <name>   (/bp lists it all)")
+			_say("* this server: /motd, /rules, /key (your key, for the owner setting)")
 			_say("* /mail <name#tag> <message> leaves a letter for someone, online or not; /mail reads yours")
 			_say("* weather follows the server's load: calm when it is idle, a storm when it is busy (shown in the corner)")
 			_say("* exploring: rare landmarks are hidden across the world; /landmarks says if one is near; /achievements; /journey")
@@ -5007,10 +5028,36 @@ func _update_sounds(delta: float) -> void:
 
 ## A blueprint is a list of pieces relative to where you stood when you saved
 ## it, kept as a small text file you can hand to someone else.
-var place_queue: Array = []       # [chunk x, chunk z, object] waiting to be sent
+var place_queue: Array = []       # [chunk x, chunk z, object, paste group] waiting to be sent
+var share_queue: Array = []       # [name, total bytes, offset, part] of a blueprint being shared
 var place_timer := 0.0
 
 const BP_DIR := "user://blueprints"
+const BP_SHARE_MAX := 400 * 1024   # the most a server takes
+const BP_SHARE_PART := 48 * 1024   # sent a part at a time
+
+
+## Checks blueprint text and keeps it under a name that is free; returns
+## [name it was saved as, how many pieces], or ["", 0] if it is not a blueprint.
+func _bp_import(wanted: String, text: String) -> Array:
+	var parsed = JSON.parse_string(text)
+	if not parsed is Dictionary or not parsed.get("objects") is Array or parsed.objects.is_empty():
+		return ["", 0]
+	DirAccess.make_dir_recursive_absolute(BP_DIR)
+	var base := wanted.validate_filename().replace(" ", "_")
+	if base == "":
+		base = "build"
+	var final := base
+	var n := 2
+	while FileAccess.file_exists(_bp_path(final)) and FileAccess.get_file_as_string(_bp_path(final)) != text:
+		final = "%s_%d" % [base, n]  # never write over a different blueprint of the same name
+		n += 1
+	var f := FileAccess.open(_bp_path(final), FileAccess.WRITE)
+	if f == null:
+		return ["", 0]
+	f.store_string(text)
+	f.close()
+	return [final, parsed.objects.size()]
 
 var bp_corners := [null, null]    # each: [chunk x, chunk z, local position]
 var bp_box: MeshInstance3D
@@ -5053,7 +5100,19 @@ func _update_bp_box() -> void:
 
 func _pump_places(delta: float) -> void:
 	place_timer -= delta
-	if place_queue.is_empty() or place_timer > 0.0:
+	if place_timer > 0.0:
+		return
+	if not share_queue.is_empty():  # a blueprint on its way to the server, a part at a time
+		place_timer = 0.06
+		var part: Array = share_queue.pop_front()
+		var up := net.begin(Net.BUILD_PUT)
+		Net.put_str(up, part[0])
+		up.put_u32(part[1])
+		up.put_u32(part[2])
+		up.put_data(part[3])
+		net.finish(up)
+		return
+	if place_queue.is_empty():
 		return
 	place_timer = 0.06  # stay under the server's rate limit
 	var it: Array = place_queue.pop_front()
@@ -5061,6 +5120,13 @@ func _pump_places(delta: float) -> void:
 	sp.put_64(it[0])
 	sp.put_64(it[1])
 	Net.put_obj(sp, it[2])
+	# the paste this piece belongs to, and what it is wired to: the server
+	# gives each paste wire channels of its own, so a copy works by itself
+	var ports: Array = it[2].get("ports", [])
+	sp.put_u32(it[3])
+	sp.put_u8(mini(ports.size(), 16))
+	for i in mini(ports.size(), 16):
+		sp.put_u16(clampi(int(ports[i]), 0, 65535))
 	net.finish(sp)
 	if place_queue.is_empty():
 		_say("* blueprint placed")
@@ -5110,8 +5176,11 @@ func _bp_command(a: PackedStringArray) -> void:
 							continue
 					elif Vector2(dx, dz).length() > radius:
 						continue
-					items.append({"kind": o.kind, "dx": dx, "dy": o.y - oy, "dz": dz, "rot": o.rot,
-						"sx": o.sx, "sy": o.sy, "sz": o.sz, "color": o.color, "ch": o.ch, "text": o.text})
+					var item := {"kind": o.kind, "dx": dx, "dy": o.y - oy, "dz": dz, "rot": o.rot,
+						"sx": o.sx, "sy": o.sy, "sz": o.sz, "color": o.color, "ch": o.ch, "text": o.text}
+					if not o.get("ports", []).is_empty():  # what a computer or logic gate is wired to
+						item["ports"] = o.ports
+					items.append(item)
 			if items.is_empty():
 				_say("* nothing built " + ("inside the box" if boxed else "within %d m of you" % int(radius)))
 				return
@@ -5132,6 +5201,7 @@ func _bp_command(a: PackedStringArray) -> void:
 			var oy := snappedf(pos.y, 0.25)
 			var oz := snappedf(pos.z, 0.5)
 			var count := 0
+			var group := (randi() & 0x7FFFFFFF) | 1  # names this paste, so its wires stay its own
 			for it in parsed.objects:
 				if not it is Dictionary or count >= 4000:
 					continue
@@ -5148,7 +5218,9 @@ func _bp_command(a: PackedStringArray) -> void:
 					"sz": clampf(float(it.get("sz", 1)), 0.5, 32), "color": int(it.get("color", 0)) & 255,
 					"ch": clampi(int(it.get("ch", 0)), 0, 65535), "text": str(it.get("text", "")).substr(0, LUA_MAX_BYTES),
 				}
-				place_queue.append([cx + dcx, cz + dcz, o])
+				if it.get("ports") is Array:
+					o["ports"] = it.ports.slice(0, 16)
+				place_queue.append([cx + dcx, cz + dcz, o, group])
 				count += 1
 			_say("* placing %d pieces..." % count)
 		"list":
@@ -5161,12 +5233,42 @@ func _bp_command(a: PackedStringArray) -> void:
 			if FileAccess.file_exists(_bp_path(bp_name)):
 				DirAccess.remove_absolute(_bp_path(bp_name))
 				_say("* deleted '%s'" % bp_name)
+		"share":  # put one of your blueprints in this server's library, for everyone here
+			if bp_name == "" or not FileAccess.file_exists(_bp_path(bp_name)):
+				_say("* usage: /bp share <name>   - one of your own blueprints (see /bp list)")
+				return
+			var data := FileAccess.get_file_as_bytes(_bp_path(bp_name))
+			if data.size() > BP_SHARE_MAX:
+				_say("* '%s' is too big to share (%d KB; a shared build can be %d KB)" % [bp_name, data.size() / 1024, BP_SHARE_MAX / 1024])
+				return
+			if not share_queue.is_empty():
+				_say("* still sending the last one")
+				return
+			var share_name := bp_name.validate_filename().replace(" ", "_")
+			var at := 0
+			while at < data.size():
+				share_queue.append([share_name, data.size(), at, data.slice(at, at + BP_SHARE_PART)])
+				at += BP_SHARE_PART
+			_say("* sending '%s' to the server..." % bp_name)
+		"get":  # fetch a shared blueprint from this server's library
+			if bp_name == "":
+				_say("* usage: /bp get <name>   (/bp shared lists what this server has)")
+				return
+			var ask := net.begin(Net.BUILD_GET)
+			Net.put_str(ask, bp_name)
+			net.finish(ask)
+		"shared":
+			var list := net.begin(Net.CHAT)
+			Net.put_str(list, "/builds")
+			net.finish(list)
 		"folder":
 			OS.shell_open(ProjectSettings.globalize_path(BP_DIR))
 			_say("* blueprints are .tvbp files in " + ProjectSettings.globalize_path(BP_DIR))
 		_:
 			_say("* /bp pos1, /bp pos2, /bp clear, /bp save <name> [radius], /bp paste <name> [quarter turns]")
 			_say("* /bp list, /bp delete <name>, /bp folder")
+			_say("* sharing: /bp share <name> puts it in this server's library; /bp shared lists it; /bp get <name> fetches one")
+			_say("* or hand someone the .tvbp file: dropping one on the game window adds it to your blueprints")
 
 
 # ---------------------------------------------------------------- terrain

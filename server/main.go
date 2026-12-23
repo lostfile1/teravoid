@@ -95,6 +95,11 @@ type player struct {
 	journeyLeft time.Time // when they last were at the origin
 	spireTold   bool
 	lastMail    time.Time
+	lastBuild   time.Time
+	buildName   string
+	buildData   []byte
+	pasteGroup  uint32
+	pasteMap    map[uint16]uint16
 	conn        net.Conn
 	out         chan []byte
 	done        chan struct{}
@@ -143,6 +148,9 @@ type server struct {
 	ranks     rankBook
 	spawn     spawnPoint
 	jr        journal
+	builds    map[string]*buildMeta
+	owners    []string
+	motd      string
 	id        *identity
 	idOnce    sync.Once
 	acc       accessList // bans and the whitelist (access.json)
@@ -989,7 +997,16 @@ func main() {
 	luaSteps := flag.Int("lua-steps", luaStepsPerTick, "Lua instructions a computer may run per tick (20 ticks a second)")
 	luaMem := flag.Int("lua-mem", int(luaMemLimit>>20), "megabytes of memory one Lua program may hold")
 	luaTotal := flag.Int("lua-total-mem", int(luaPoolLimit>>20), "megabytes of memory all Lua programs together may hold")
+	owner := flag.String("owner", "", "keys of the players who are always admins, separated by commas: at least the first 16 characters of each (a player types /key in the game to see theirs). For servers run without a terminal")
+	motd := flag.String("motd", "", "one line every player is told on joining (for more lines, write them in motd.txt in the data folder)")
 	flag.Parse()
+	confSet, confProblems := loadConf(flag.CommandLine, *dir)
+	if len(confSet) > 0 {
+		log.Printf("settings from %s: %s", filepath.Join(*dir, "server.conf"), strings.Join(confSet, ", "))
+	}
+	for _, problem := range confProblems {
+		log.Printf("server.conf: %s", problem)
+	}
 	if *luaSteps >= 100 {
 		luaStepsPerTick = *luaSteps
 	}
@@ -1027,6 +1044,15 @@ func main() {
 	loadJSON(filepath.Join(*dir, "gates.json"), &s.gates)
 	loadJSON(filepath.Join(*dir, "claims.json"), &s.claims)
 	s.book() // ranks and who has them
+	s.motd = *motd
+	var ownerProblems []string
+	s.owners, ownerProblems = parseOwners(*owner)
+	for _, problem := range ownerProblems {
+		log.Print(problem)
+	}
+	if len(s.owners) > 0 {
+		log.Printf("%d owner key(s) set: those players are admins as soon as they join", len(s.owners))
+	}
 	s.jr.keepDays = *journalDays
 	s.jPrune()
 	loadJSON(filepath.Join(*dir, "access.json"), &s.acc)
