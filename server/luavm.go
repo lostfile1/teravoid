@@ -28,6 +28,7 @@ import (
 	"math/rand"
 	"regexp"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -77,6 +78,8 @@ func luaInit() {
 // LuaVM is one running Lua program.
 type LuaVM struct {
 	console
+	src    string             // the program's text, for explaining errors
+	seen   map[uint16]float64 // event(): the value each wired channel had last time
 	host   Host
 	fn     *lua.LFunction
 	L      *lua.LState
@@ -116,14 +119,25 @@ func CompileLua(src string, host Host) (*LuaVM, error) {
 	fn, err := L.Load(strings.NewReader(src), "program")
 	if err != nil {
 		L.Close()
-		return nil, fmt.Errorf("%s", luaErrText(err))
+		return nil, fmt.Errorf("%s", syntaxHint(src, luaErrText(err)))
 	}
-	vm := &LuaVM{host: host, fn: fn, L: L, budget: luaStepsPerTick,
+	vm := &LuaVM{host: host, fn: fn, L: L, budget: luaStepsPerTick, src: src,
 		rng:    rand.New(rand.NewSource(time.Now().UnixNano())),
 		resume: make(chan struct{}, 1), kill: make(chan struct{}), done: make(chan struct{})}
 	vm.open()
 	L.SetContext(&luaGuard{vm})
 	return vm, nil
+}
+
+// checkLua says whether a program can be read at all (its syntax), without running it.
+func checkLua(src string) error {
+	luaInit()
+	L := lua.NewState(lua.Options{SkipOpenLibs: true})
+	defer L.Close()
+	if _, err := L.Load(strings.NewReader(src), "program"); err != nil {
+		return fmt.Errorf("%s", syntaxHint(src, luaErrText(err)))
+	}
+	return nil
 }
 
 var luaWhere = regexp.MustCompile(`^(program|<string>):(\d+): `)
@@ -154,6 +168,73 @@ func luaErrText(err error) string {
 	return msg
 }
 
+// luaDump writes a value the way a person would want to read it: tables
+// with their contents, a few levels deep.
+func luaDump(b *strings.Builder, v lua.LValue, depth int, seen map[*lua.LTable]bool) {
+	if b.Len() > 2000 {
+		return
+	}
+	t, ok := v.(*lua.LTable)
+	if !ok {
+		if s, isStr := v.(lua.LString); isStr {
+			b.WriteString(strconv.Quote(string(s)))
+		} else {
+			b.WriteString(v.String())
+		}
+		return
+	}
+	if seen[t] {
+		b.WriteString("{...itself...}")
+		return
+	}
+	if depth >= 4 {
+		b.WriteString("{...}")
+		return
+	}
+	seen[t] = true
+	defer delete(seen, t)
+	b.WriteString("{")
+	n, count := 0, 0
+	for n < 100000 && t.RawGetInt(n+1) != lua.LNil { // the list part: 1, 2, 3... with no gaps
+		n++
+	}
+	sep := func() {
+		if count > 0 {
+			b.WriteString(", ")
+		}
+		count++
+	}
+	for i := 1; i <= n && count < 50; i++ {
+		sep()
+		luaDump(b, t.RawGetInt(i), depth+1, seen)
+	}
+	var keys []lua.LValue
+	t.ForEach(func(k, _ lua.LValue) {
+		if num, isNum := k.(lua.LNumber); isNum && float64(num) == math.Floor(float64(num)) && num >= 1 && int(num) <= n {
+			return
+		}
+		keys = append(keys, k)
+	})
+	sort.Slice(keys, func(i, j int) bool { return keys[i].String() < keys[j].String() })
+	for _, k := range keys {
+		if count >= 50 || b.Len() > 2000 {
+			b.WriteString(", ...")
+			break
+		}
+		sep()
+		if s, isStr := k.(lua.LString); isStr && hintName.MatchString(string(s)) && hintName.FindString(string(s)) == string(s) {
+			b.WriteString(string(s))
+		} else {
+			b.WriteString("[")
+			luaDump(b, k, depth+1, seen)
+			b.WriteString("]")
+		}
+		b.WriteString(" = ")
+		luaDump(b, t.RawGet(k), depth+1, seen)
+	}
+	b.WriteString("}")
+}
+
 func (vm *LuaVM) Start() {
 	go func() {
 		defer close(vm.done)
@@ -179,7 +260,7 @@ func (vm *LuaVM) Start() {
 		case vm.dead != "":
 			vm.print("! " + vm.dead)
 		case err != nil:
-			vm.print("! " + luaErrText(err))
+			vm.print("! " + vm.explain(luaErrText(err)))
 		}
 	}()
 }
@@ -739,6 +820,144 @@ func (vm *LuaVM) open() {
 	})
 	// ports() lists the channels wired to this computer, in the order the
 	// wires were made, so a program need not know the numbers.
+	// wired() lists what is wired to this computer, in order: each entry has
+	// a channel and a kind ("switch", "lamp", "door", ...).
+	// port("switch") is the channel of the first switch wired here, or nil;
+	// port("lamp", 2) the second lamp.
+	set("wired", func(L *lua.LState) int {
+		vm.charge(4096)
+		t := L.NewTable()
+		for _, w := range vm.host.Wired() {
+			e := L.NewTable()
+			e.RawSetString("channel", lua.LNumber(w.Ch))
+			e.RawSetString("kind", lua.LString(w.Kind))
+			t.Append(e)
+		}
+		L.Push(t)
+		return 1
+	})
+	set("port", func(L *lua.LState) int {
+		vm.charge(4096)
+		kind := strings.ToLower(strings.TrimSpace(text(L, 1)))
+		nth := int(L.OptNumber(2, 1))
+		for _, w := range vm.host.Wired() {
+			if kind == "" || strings.Contains(strings.ToLower(w.Kind), kind) {
+				if nth--; nth <= 0 {
+					L.Push(lua.LNumber(w.Ch))
+					return 1
+				}
+			}
+		}
+		L.Push(lua.LNil)
+		return 1
+	})
+	// wait(channel) sleeps until that channel changes and gives its new value.
+	// wait() sleeps until anything wired to this computer changes and gives
+	// the channel and its new value. A second number is the longest to wait,
+	// in seconds; when that passes the answer is nil.
+	set("wait", func(L *lua.LState) int {
+		var chans []int
+		one := L.Get(1) != lua.LNil
+		if one {
+			chans = []int{int(num(L, 1))}
+		} else {
+			for _, ch := range vm.host.Ports() {
+				chans = append(chans, int(ch))
+			}
+		}
+		limit := float64(L.OptNumber(2, 3600))
+		if !(limit > 0) {
+			limit = 0
+		}
+		if limit > 3600 {
+			limit = 3600
+		}
+		was := make([]float64, len(chans))
+		for i, ch := range chans {
+			was[i] = vm.host.In(ch)
+		}
+		for n := int(math.Ceil(limit * ticksPerSecond)); n > 0; n-- {
+			if !vm.waitTick() {
+				vm.check(L)
+			}
+			vm.budget = luaStepsPerTick
+			for i, ch := range chans {
+				if now := vm.host.In(ch); now != was[i] {
+					if !one {
+						L.Push(lua.LNumber(ch))
+					}
+					L.Push(lua.LNumber(now))
+					if one {
+						return 1
+					}
+					return 2
+				}
+			}
+		}
+		L.Push(lua.LNil)
+		return 1
+	})
+	// event() sleeps until something happens and says what:
+	//   "signal", channel, value   something wired here changed
+	//   "message", text, from      a message arrived (what recv() gives)
+	//   "key", name, who           a key was pressed at a terminal
+	// A number is the longest to wait, in seconds; then the answer is nil.
+	// Nothing is missed between calls: changes wait their turn.
+	set("event", func(L *lua.LState) int {
+		limit := float64(L.OptNumber(1, 3600))
+		if !(limit > 0) {
+			limit = 0
+		}
+		if limit > 3600 {
+			limit = 3600
+		}
+		for n := int(math.Ceil(limit * ticksPerSecond)); ; n-- {
+			if k, ok := vm.nextKey(); ok {
+				L.Push(lua.LString("key"))
+				L.Push(lua.LString(k.name))
+				L.Push(lua.LString(k.who))
+				return 3
+			}
+			if msg, from, ok := vm.next(); ok {
+				L.Push(lua.LString("message"))
+				L.Push(lua.LString(msg))
+				L.Push(lua.LString(from))
+				return 3
+			}
+			first := vm.seen == nil
+			if first {
+				vm.seen = map[uint16]float64{}
+			}
+			for _, ch := range vm.host.Ports() {
+				now := vm.host.In(int(ch))
+				was, known := vm.seen[ch]
+				vm.seen[ch] = now
+				if known && now != was {
+					L.Push(lua.LString("signal"))
+					L.Push(lua.LNumber(ch))
+					L.Push(lua.LNumber(now))
+					return 3
+				}
+			}
+			if n <= 0 {
+				break
+			}
+			if !vm.waitTick() {
+				vm.check(L)
+			}
+			vm.budget = luaStepsPerTick
+		}
+		L.Push(lua.LNil)
+		return 1
+	})
+	// dump(value) is a value as readable text: tables show what is in them.
+	set("dump", func(L *lua.LState) int {
+		var b strings.Builder
+		luaDump(&b, L.Get(1), 0, map[*lua.LTable]bool{})
+		vm.charge(b.Len() * 2)
+		L.Push(lua.LString(b.String()))
+		return 1
+	})
 	set("ports", func(L *lua.LState) int {
 		vm.charge(1024)
 		t := L.NewTable()

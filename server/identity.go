@@ -68,7 +68,10 @@ func loadIdentity(path string) (*identity, error) {
 	}
 	sum := sha256.Sum256(cert.Certificate[0])
 	return &identity{
-		cfg:  &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12},
+		// No session tickets: Godot's TLS (mbedTLS) treats a ticket that arrives
+		// after the handshake as an error and drops the connection, which
+		// showed up as a "write error" on some joins and not others.
+		cfg:  &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12, SessionTicketsDisabled: true},
 		pem:  string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Certificate[0]})),
 		mark: hex.EncodeToString(sum[:]),
 	}, nil

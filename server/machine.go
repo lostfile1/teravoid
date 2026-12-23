@@ -19,6 +19,12 @@ const (
 	ticksPerSecond = 20
 )
 
+// WiredPort is one thing wired to a computer.
+type WiredPort struct {
+	Ch   uint16
+	Kind string // "switch", "lamp", "door", ...; "wire" when nothing is on the channel
+}
+
 type Host interface {
 	In(ch int) float64
 	Out(ch int, v float64)
@@ -34,6 +40,7 @@ type Host interface {
 	Beep(freq, seconds float64)
 	Tune(speaker, notes string)                         // play notes on the speaker piece with that name
 	Ports() []uint16                                    // the channels wired to this computer, in the order they were wired
+	Wired() []WiredPort                                 // the same channels, each with what kind of thing is on it
 	Module(name string) (string, bool)                  // the Lua source of a module on a disk nearby
 	Animals() (count int, nearest float64, kind string) // wildlife within sensing range; nearest is -1 if none
 	Weather() float64                                   // 0 calm .. 1 tempest: how hard the server is working

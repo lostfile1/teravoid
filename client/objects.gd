@@ -107,6 +107,14 @@ static func travel(o: Dictionary) -> Vector3:
 
 
 ## Logic gates: their channel is their result, their ports are their inputs.
+## What a kind of piece is called ("switch", "lamp", ...).
+static func kind_name(kind: int) -> String:
+	for piece in PIECES:
+		if int(piece[1]) == kind:
+			return String(piece[0])
+	return "piece"
+
+
 static func is_logic(kind: int) -> bool:
 	return kind >= AND and kind <= DELAY
 

@@ -578,6 +578,32 @@ func (s *server) use(p *player, cx, cz int64, id uint32) {
 	}
 }
 
+// wrapWords breaks a line into lines of at most so many characters, at spaces.
+func wrapWords(text string, cols int) string {
+	var lines []string
+	line := ""
+	for _, w := range strings.Fields(text) {
+		for len(w) > cols { // a word longer than a line is cut
+			if line != "" {
+				lines, line = append(lines, line), ""
+			}
+			lines, w = append(lines, w[:cols]), w[cols:]
+		}
+		switch {
+		case line == "":
+			line = w
+		case len(line)+1+len(w) <= cols:
+			line += " " + w
+		default:
+			lines, line = append(lines, line), w
+		}
+	}
+	if line != "" {
+		lines = append(lines, line)
+	}
+	return strings.Join(lines, "\n")
+}
+
 func (s *server) setText(p *player, cx, cz int64, id uint32, action uint8, text string) {
 	defer s.watch(p, objKey{cx, cz, id})()
 	cd, i := s.findObj(cx, cz, id)
@@ -624,6 +650,20 @@ func (s *server) setText(p *player, cx, cz int64, id uint32, action uint8, text 
 		}
 		s.objChanged(cx, cz, o)
 	}
+	if o.Kind == KindComputer && action == 0 {
+		// saving without running still checks the program, so a slip shows at once
+		err := checkLua(o.Text)
+		switch {
+		case s.comps[k] != nil && err != nil:
+			s.tell(p, "saved, but the new text has a mistake ("+err.Error()+"). The program that is running is the old one")
+		case s.comps[k] == nil && err != nil:
+			b := screenMsg(k, false, wrapWords("! "+err.Error(), vmScreenCols), nil, vmScreenCols)
+			s.eachNear(cx, cz, func(q *player) { q.send(b) })
+		case s.comps[k] == nil:
+			b := screenMsg(k, false, "", nil, vmScreenCols)
+			s.eachNear(cx, cz, func(q *player) { q.send(b) })
+		}
+	}
 	if o.Kind != KindComputer || action == 0 {
 		return
 	}
@@ -647,7 +687,7 @@ func (s *server) setText(p *player, cx, cz int64, id uint32, action uint8, text 
 	}
 	vm, err := NewMachine(o.Text, &compHost{s: s, key: k})
 	if err != nil {
-		show(false, "! "+err.Error())
+		show(false, wrapWords("! "+err.Error(), vmScreenCols))
 		return
 	}
 	s.comps[k] = vm

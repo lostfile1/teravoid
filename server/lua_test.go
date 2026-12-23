@@ -4,18 +4,30 @@ import (
 	"fmt"
 	"runtime"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 )
 
 type testHost struct {
+	mu   sync.Mutex
 	ch   map[int]float64
 	said []string
 }
 
-func (h *testHost) In(c int) float64                  { return h.ch[c] }
-func (h *testHost) Out(c int, v float64)              { h.ch[c] = v }
+func (h *testHost) set(c int, v float64) {
+	h.mu.Lock()
+	h.ch[c] = v
+	h.mu.Unlock()
+}
+
+func (h *testHost) In(c int) float64 {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.ch[c]
+}
+func (h *testHost) Out(c int, v float64)              { h.set(c, v) }
 func (h *testHost) Say(t string)                      { h.said = append(h.said, t) }
 func (h *testHost) Now() float64                      { return 0 }
 func (h *testHost) Print(string)                      {}
@@ -24,9 +36,10 @@ func (h *testHost) Nearest() float64                  { return 5 }
 func (h *testHost) SetName(vm Machine, n string) bool { return n != "taken" }
 func (h *testHost) Store(k, v string) bool            { h.said = append(h.said, "store:"+k+"="+v); return true }
 func (h *testHost) Load(k string) string              { return "L" + k }
-func (h *testHost) Beep(f, sec float64)               { h.ch[999] = f + sec }
+func (h *testHost) Beep(f, sec float64)               { h.set(999, f+sec) }
 func (h *testHost) Tune(sp, notes string)             { h.said = append(h.said, "tune:"+sp+"="+notes) }
 func (h *testHost) Ports() []uint16                   { return []uint16{1000, 7} }
+func (h *testHost) Wired() []WiredPort                { return []WiredPort{{1000, "switch"}, {7, "lamp"}} }
 func (h *testHost) Animals() (int, float64, string)   { return 3, 4.5, "critter" }
 func (h *testHost) Lure()                             { h.said = append(h.said, "lure") }
 func (h *testHost) Weather() float64                  { return 0.5 }
@@ -638,4 +651,219 @@ func TestLuaOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	m.Kill()
+}
+
+// Errors say what a person needs to fix them.
+func TestLuaErrorHints(t *testing.T) {
+	run := map[string][]string{
+		"sya('hello')":                                       {"line 1", "nothing called 'sya'", "did you mean say?"},
+		"local x = 1\nprnt(x)":                               {"line 2", "nothing called 'prnt'", "did you mean print?"},
+		"slep(1)":                                            {"did you mean sleep?"},
+		"zzzzqqqq(1)":                                        {"nothing called 'zzzzqqqq'", "check its spelling"},
+		"string.uper('x')":                                   {"string has no function called 'uper'", "did you mean string.upper?"},
+		"math.flor(2.5)":                                     {"did you mean math.floor?"},
+		"local t = {}\nt.go()":                               {"line 2", "used like a function but is not one"},
+		"local t = nil\nprint(t.x)":                          {"line 2", "before the dot or [ ] has no value"},
+		"print(config.name)":                                 {"'config' has no value"},
+		"local sw = ports()[9]\nprint(signal(sw))":           {"line 2", "is the wire there?"},
+		"out(port('piston'), 1)":                             {"is the wire there?"},
+		"local total = 5\nprint(totl + 1)":                   {"line 2", "'totl' has no value", "did you mean total?"},
+		"print(1 + nothing_here)":                            {"'nothing_here' has no value"},
+		"local a\nprint(a + 1)":                              {"cannot add something that has no value"},
+		"local a\nprint('n: ' .. a)":                         {"cannot join with .. something that has no value"},
+		"if scor < 3 then end":                               {"'scor' has no value"},
+		"local function f() return f() + 1 end f()":          {"keeps calling itself"},
+		"error('my own error')":                              {"line 1: my own error"},
+		"error({code = 1})":                                  {"raised an error with a table"},
+		"sleep('soon')":                                      {"number expected, got string"},
+		"-- sya is fine in a comment\nprint('sya(') prnt(1)": {"nothing called 'prnt'"},
+	}
+	for src, want := range run {
+		_, _, scr := runLua(t, src, 2*time.Second)
+		got := flat(scr)
+		if !strings.Contains(got, "! ") {
+			t.Errorf("%q: no error: %q", src, got)
+		}
+		for _, w := range want {
+			if !strings.Contains(got, w) {
+				t.Errorf("%q\n   says %q\n   lacks %q", src, got, w)
+			}
+		}
+	}
+	// a name the program gives a value to itself is never called a misspelling
+	_, _, scr := runLua(t, "local t = {}\nfunction helper() return nil end\nprint(helper().x)", 2*time.Second)
+	if got := flat(scr); strings.Contains(got, "has no value -") || !strings.Contains(got, "line 3") {
+		t.Errorf("own names: %q", got)
+	}
+
+	compile := map[string][]string{
+		"while true do\n  print(1)\n":                         {"line 1", "this 'while' is never closed", "'end' is missing"},
+		"function f()\n  if x then\n    print(1)\n  end\n":    {"line 1", "this 'function' is never closed"},
+		"for i = 1, 3 do\n  if i > 1 then\n    print(i)\nend": {"line 1", "this 'for' is never closed"},
+		"repeat\n  print(1)\n":                                {"line 1", "this 'repeat' is never closed", "'until' is missing"},
+		"if a then\n while b do\n  print(1)\n":                {"line 2", "this 'while' is never closed", "and 1 more before it"},
+		"print('unfinished\nprint(2)":                         {"line 1", "missing its closing quote mark"},
+		"print(1)\nprint(\"two)\nprint(3)":                    {"line 2", "missing its closing quote mark"},
+		"if x = 1 then end":                                   {"line 1", "to compare two things write =="},
+		"while n = 0 do end":                                  {"write =="},
+		"print(1)\nend":                                       {"line 2", "closes nothing"},
+		"if x then\n  print(1)\nend\nend\nprint(2)":           {"line 4", "closes nothing"},
+		"x = 1 +": {"line 1", "stops in the middle of something"},
+		"x = = 2": {"line 1, column 5 near '='"},
+		"-- while in a comment\nlocal s = 'if then'\nfor i = 1, 2 do print(i)": {"line 3", "this 'for' is never closed"},
+		"local s = [[\n while do if\n]]\nwhile true do":                        {"line 4", "this 'while' is never closed"},
+	}
+	for src, want := range compile {
+		_, err := CompileLua(src, &testHost{ch: map[int]float64{}})
+		if err == nil {
+			t.Errorf("%q compiled", src)
+			continue
+		}
+		for _, w := range want {
+			if !strings.Contains(err.Error(), w) {
+				t.Errorf("%q\n   says %q\n   lacks %q", src, err.Error(), w)
+			}
+		}
+	}
+	// the block walker itself
+	for src, want := range map[string]int{
+		"if a then b() end":                      0,
+		"while x do for i=1,2 do end end":        0,
+		"repeat f() until x":                     0,
+		"do local a end":                         0,
+		"function f() return function() end end": 0,
+		"for k in pairs(t) do if k then end end": 0,
+		"local s = 'end end end' -- end":         0,
+		"if a then":                              1,
+		"while a do if b then":                   2,
+		"function f() for i=1,2 do repeat":       3,
+	} {
+		open, extra := luaBlocks(src)
+		if len(open) != want || extra != 0 {
+			t.Errorf("luaBlocks(%q) = %d open, extra %d", src, len(open), extra)
+		}
+	}
+	if d := editDistance("slep", "sleep"); d != 1 {
+		t.Fatal("edit distance", d)
+	}
+	if d := editDistance("pritn", "print"); d != 1 {
+		t.Fatal("swapped letters", d)
+	}
+}
+
+// wait(), event(), port(), wired() and dump().
+func TestLuaWaitAndEvents(t *testing.T) {
+	start := func(src string) (*LuaVM, *testHost) {
+		h := &testHost{ch: map[int]float64{}}
+		vm, err := CompileLua(src, h)
+		if err != nil {
+			t.Fatalf("compile: %v", err)
+		}
+		vm.Start()
+		return vm, h
+	}
+	ticks := func(vm *LuaVM, n int) {
+		for i := 0; i < n && !vm.Done(); i++ {
+			vm.Grant()
+			time.Sleep(300 * time.Microsecond)
+		}
+	}
+	screen := func(vm *LuaVM) string { s, _, _ := vm.Screen(); return s }
+	finish := func(vm *LuaVM) string {
+		for i := 0; i < 20000 && !vm.Done(); i++ {
+			vm.Grant()
+			time.Sleep(100 * time.Microsecond)
+		}
+		if !vm.Done() {
+			mustKill(t, vm)
+			t.Fatalf("still running: %q", screen(vm))
+		}
+		return screen(vm)
+	}
+
+	// wait(channel): nothing until the channel changes, then its new value
+	vm, h := start(`print("a") local v = wait(1000) print("b", v) v = wait(1000) print("c", v)`)
+	ticks(vm, 50)
+	if got := screen(vm); got != "a" {
+		t.Fatalf("wait returned early: %q", got)
+	}
+	h.set(1000, 1)
+	ticks(vm, 50)
+	if got := screen(vm); got != "a\nb 1" {
+		t.Fatalf("after the first change: %q", got)
+	}
+	h.set(1000, 0)
+	if got := finish(vm); got != "a\nb 1\nc 0" {
+		t.Fatalf("after the second change: %q", got)
+	}
+	// a time limit gives nil; other channels do not wake it
+	vm, h = start(`print(wait(1000, 0.2)) print(wait(1000, 0)) print("end")`)
+	h.set(7, 5)
+	if got := finish(vm); got != "nil\nnil\nend" {
+		t.Fatalf("wait with a limit: %q", got)
+	}
+	// wait(): anything wired, and it says which
+	vm, h = start(`local ch, v = wait() print(ch, v) ch, v = wait(nil, 5) print(ch, v)`)
+	ticks(vm, 30)
+	h.set(7, 3)
+	ticks(vm, 60)
+	h.set(1000, 1)
+	if got := finish(vm); got != "7 3\n1000 1" {
+		t.Fatalf("wait(): %q", got)
+	}
+	// a program in wait() can still be stopped
+	vm, _ = start(`wait(1000)`)
+	ticks(vm, 20)
+	mustKill(t, vm)
+
+	// event(): signals, messages and keys through one door, nothing lost between calls
+	vm, h = start(`
+local log = {}
+while #log < 5 do
+  local what, a, b = event(5)
+  log[#log + 1] = tostring(what) .. ":" .. tostring(a) .. ":" .. tostring(b)
+  if what == "signal" then sleep(0.3) end   -- busy for a while: things happen meanwhile
+end
+print(table.concat(log, " "))
+print(event(0.1))`)
+	ticks(vm, 30)
+	h.set(1000, 1)
+	ticks(vm, 20) // the program is now in its sleep
+	vm.Deliver("radio", "ping")
+	vm.Key("kat#abc", "space", true)
+	h.set(7, 2)
+	h.set(1000, 0) // and this one flips while nobody is looking
+	got := finish(vm)
+	for _, want := range []string{"signal:1000:1", "key:space:kat#abc", "message:ping:radio", "signal:7:2", "signal:1000:0"} {
+		if !strings.Contains(flat(got), want) {
+			t.Fatalf("event() missed %s: %q", want, got)
+		}
+	}
+	if !strings.HasSuffix(got, "nil") {
+		t.Fatalf("event() with nothing to report: %q", got)
+	}
+
+	// what is wired, and finding a thing by its kind
+	_, _, scr := runLua(t, `
+local w = wired()
+print(#w, w[1].channel, w[1].kind, w[2].channel, w[2].kind)
+print(port("switch"), port("lamp"), port("LAMP"), port("door"), port("lamp", 2), port(""))`, 2*time.Second)
+	if scr != "2 1000 switch 7 lamp\n1000 7 7 nil nil 1000" {
+		t.Fatalf("wired and port: %q", scr)
+	}
+
+	// dump(): tables as text
+	_, _, scr = runLua(t, `
+print(dump({1, 2, "three"}))
+print(dump({name = "kat", pos = {x = 1, y = 2}, [10] = true}))
+print(dump(5), dump("hi"), dump(nil), dump(true))
+local loop = {} loop.me = loop print(dump(loop))
+local deep = {{{{{1}}}}} print(dump(deep))
+local big = {} for i = 1, 500 do big[i] = i end print(#dump(big) < 400)
+print(dump({["two words"] = 1}))`, 2*time.Second)
+	for _, want := range []string{`{1, 2, "three"}`, `{[10] = true, name = "kat", pos = {x = 1, y = 2}}`, `5 "hi" nil true`, `{me = {...itself...}}`, `{{{{{...}}}}}`, "true", `{["two words"] = 1}`} {
+		if !strings.Contains(flat(scr), flat(want)) {
+			t.Fatalf("dump lacks %s:\n%s", want, scr)
+		}
+	}
 }

@@ -348,6 +348,11 @@ from disk pieces instead, see above), processes and the environment (`os.execute
 | `keydown(name)` | whether that key is held down right now |
 | `signal(ch)`, `out(ch, value)` | read and set a wire channel (switches, lamps, doors, ...) |
 | `ports()` | the channels wired to this computer with the wire tool, in order |
+| `port("switch")`, `port("lamp", 2)` | the channel of the first switch wired here, the second lamp, ...; `nil` if there is none. Saves counting wires |
+| `wired()` | everything wired here, in order: a list of `{channel = 1000, kind = "switch"}` |
+| `wait(channel)` | sleep until that channel changes; gives its new value. `wait()` waits for anything wired here and gives channel, value. A second number is the longest to wait, in seconds (then `nil`) |
+| `event()` | sleep until something happens and say what: `"signal", channel, value` (something wired changed), `"message", text, from` (what `recv` gives), or `"key", name, who`. `event(seconds)` gives `nil` if nothing did. Nothing is missed between calls |
+| `dump(value)` | a value as readable text, tables with their contents: `print(dump(t))` |
 | `sleep(seconds)`, `time()`, `stop()` | |
 | `say(text)` | speak in chat to players nearby |
 | `players()`, `near()` | players within 48 m; metres to the closest one (-1 if nobody) |
@@ -397,6 +402,28 @@ the terminal, and steer the dot with the arrow keys.
       circle(x, y, 3)
       sleep(0.05)
     end
+
+Reacting to a switch takes three lines, with no loop that keeps asking:
+
+    local switch = port("switch")
+    while true do
+      local value = wait(switch)      -- sleeps here until it is flipped
+      say(value > 0 and "on" or "off")
+    end
+
+**Mistakes are explained.** Saving a program checks it straight away,
+without running it, and the editor marks the line, moves to it and shows
+the message in full under the program. Messages say what to fix:
+
+- `line 1: attempt to call a non-function object: there is nothing called
+  'sya' - did you mean say?`
+- `line 2: this 'while' is never closed: an 'end' is missing`
+- `line 4: ... near '=': to compare two things write ==`
+- `line 3: ... 'totl' has no value - did you mean total?`
+- `line 2: bad argument #1 to signal ...: is the wire there?`
+
+The editor's title also lists what is wired to the computer, in the order
+`ports()` gives it: `wired:  1 switch (channel 1000)   2 lamp (channel 1001)`.
 
 Keys no longer arrive through `recv()` as `key:left` messages; programs
 written that way need `key()` or `keydown()` instead. Lines typed at a

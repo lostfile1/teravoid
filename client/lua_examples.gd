@@ -25,25 +25,61 @@ while true do
   sleep(0.5)
 end
 """],
-	["Greet when a switch is pressed", """-- Wire a switch to this computer, then press E on the switch.
-local sw = ports()[1]
-if not sw then
+	["Greet when a switch is pressed", """-- Wire a switch to this computer (wire tool, key 8), then press E on the switch.
+local switch = port("switch")
+if not switch then
   print("wire a switch to me first")
   stop()
 end
-local last = signal(sw)
+
+local function hello()
+  say("Hello!")
+  beep(660, 0.1)
+end
+
 local count = 0
 while true do
-  local now = signal(sw)
-  if now ~= last then
-    last = now
-    count = count + 1
-    cls()
-    print("Hello! press", count)
-    say("Hello!")
-    beep(660, 0.1)
+  local value = wait(switch)   -- sleeps here until the switch is flipped
+  count = count + 1
+  cls()
+  print("the switch is now", value > 0 and "ON" or "OFF")
+  print("flipped", count, "times")
+  hello()
+end
+"""],
+	["Events: one loop for everything", """-- event() sleeps until something happens and says what it was.
+-- Wire a switch or two, place a terminal named: hub   and sit at it (E).
+name("hub")
+print("waiting for something to happen...")
+while true do
+  local what, a, b = event()
+  if what == "signal" then
+    print("channel", a, "is now", b)
+  elseif what == "key" then
+    print(b, "pressed", a)
+  elseif what == "message" then
+    print(b, "says:", a)
   end
-  sleep(0.1)
+end
+"""],
+	["Count visitors with a camera", """-- Place a camera here, press E on it and type: counter
+-- The camera tells this computer when someone comes within 12 m.
+name("counter")
+local visits = tonumber(fetch("visits")) or 0
+local people = {}
+print("visits so far:", visits)
+while true do
+  local what, text, from = event()
+  if what == "message" and from == "camera" and text:sub(1, 6) == "enter:" then
+    local who = text:sub(7)
+    visits = visits + 1
+    people[who] = (people[who] or 0) + 1
+    store("visits", visits)
+    cls()
+    print("VISITS:", visits)
+    print("last:", who)
+    print(dump(people))
+  end
 end
 """],
 	["Automatic door", """-- Wire a door to this computer. It opens when someone comes close.

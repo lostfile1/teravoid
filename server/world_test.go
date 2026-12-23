@@ -1172,3 +1172,70 @@ func TestSpawn(t *testing.T) {
 		t.Fatalf("a damaged spawn file gave %d, %d", cx, cz)
 	}
 }
+
+// Saving a program checks it at once; a mistake shows without running it.
+func TestSaveChecksProgram(t *testing.T) {
+	s, kat := newTestServer(t)
+	s.place(kat, 0, 0, Object{Kind: KindComputer, X: 40, Y: 40, Z: 40, SX: 4, SY: 4, SZ: 4})
+	id := s.store.Ensure(0, 0).Objects[0].ID
+	k := objKey{0, 0, id}
+	// what the screen frame for this computer said last
+	screen := func() (string, bool) {
+		text, found := "", false
+		for {
+			select {
+			case b := <-kat.out:
+				if len(b) > 5 && b[4] == MsgScreen {
+					r := &rbuf{b: b[5:]}
+					r.i64()
+					r.i64()
+					r.u32()
+					r.u8()
+					r.u8()
+					text, found = r.str(), true
+				}
+			default:
+				return text, found
+			}
+		}
+	}
+	screen()
+	s.setText(kat, 0, 0, id, 0, "while true do\n  print(1)\n")
+	got, ok := screen()
+	if !ok || !strings.Contains(strings.ReplaceAll(got, "\n", " "), "line 1: this 'while' is never closed") {
+		t.Fatalf("saving a broken program showed %q", got)
+	}
+	for _, l := range strings.Split(got, "\n") {
+		if len(l) > vmScreenCols {
+			t.Fatalf("screen line too long: %q", l)
+		}
+	}
+	if s.comps[k] != nil {
+		t.Fatal("saving started the program")
+	}
+	// fixing it clears the complaint
+	s.setText(kat, 0, 0, id, 0, "while true do\n  sleep(1)\nend")
+	if got, ok := screen(); !ok || got != "" {
+		t.Fatalf("after the fix the screen says %q", got)
+	}
+	// while a program runs, a broken save does not stop it; the player is told instead
+	s.setText(kat, 0, 0, id, 1, "while true do\n  sleep(1)\nend")
+	if s.comps[k] == nil {
+		t.Fatal("the program did not start")
+	}
+	heard(kat)
+	s.setText(kat, 0, 0, id, 0, "print('half")
+	if out := heard(kat); !strings.Contains(out, "saved, but the new text has a mistake (line 1: a string is missing its closing quote mark)") {
+		t.Fatalf("broken save while running: %q", out)
+	}
+	if s.comps[k] == nil {
+		t.Fatal("a broken save stopped the running program")
+	}
+	s.comps[k].Kill()
+	if got := wrapWords("one two three four", 9); got != "one two\nthree\nfour" {
+		t.Fatalf("wrapWords: %q", got)
+	}
+	if got := wrapWords("abcdefghijkl mn", 5); got != "abcde\nfghij\nkl mn" {
+		t.Fatalf("wrapWords long word: %q", got)
+	}
+}

@@ -405,6 +405,44 @@ func (h *compHost) Ports() []uint16 {
 	return nil
 }
 
+// Wired says what is on each channel wired to this computer: the first
+// switch, lamp, door and so on found with that channel within reach.
+func (h *compHost) Wired() []WiredPort {
+	h.s.mu.Lock()
+	defer h.s.mu.Unlock()
+	cd, i := h.s.findObj(h.key.cx, h.key.cz, h.key.id)
+	if cd == nil {
+		return nil
+	}
+	ports := cd.Objects[i].Ports
+	out := make([]WiredPort, len(ports))
+	for n, ch := range ports {
+		out[n] = WiredPort{Ch: ch, Kind: "wire"}
+	}
+	left := len(out)
+	for dz := int64(-3); dz <= 3 && left > 0; dz++ {
+		for dx := int64(-3); dx <= 3 && left > 0; dx++ {
+			near := h.s.store.Get(h.key.cx+dx, h.key.cz+dz)
+			if near == nil {
+				continue
+			}
+			for j := range near.Objects {
+				o := &near.Objects[j]
+				if o.Ch == 0 || !(usesChannel(o.Kind) || isLogic(o.Kind)) {
+					continue
+				}
+				for n := range out {
+					if out[n].Ch == o.Ch && out[n].Kind == "wire" {
+						out[n].Kind = pieceName(o)
+						left--
+					}
+				}
+			}
+		}
+	}
+	return out
+}
+
 func (h *compHost) Animals() (int, float64, string) {
 	h.s.mu.Lock()
 	defer h.s.mu.Unlock()
@@ -521,6 +559,7 @@ func (h *modHost) Print(line string)               { log.Printf("mod %s: %s", h.
 func (h *modHost) Nearest() float64                { return -1 }
 func (h *modHost) Beep(float64, float64)           {}
 func (h *modHost) Ports() []uint16                 { return nil }
+func (h *modHost) Wired() []WiredPort              { return nil }
 func (h *modHost) Module(string) (string, bool)    { return "", false }
 func (h *modHost) Animals() (int, float64, string) { return 0, -1, "" }
 func (h *modHost) Lure()                           {}

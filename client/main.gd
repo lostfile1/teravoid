@@ -172,6 +172,7 @@ var ed_side: VBoxContainer
 var ed_help: RichTextLabel
 var ed_help_button: Button
 var ed_status: Label
+var ed_error: Label
 var ed_save: Button
 var ed_lua: CodeHighlighter
 var ed_find_row: HBoxContainer
@@ -194,6 +195,7 @@ const LUA_KEYWORDS := ["and", "break", "do", "else", "elseif", "end", "false", "
 const LUA_WORDS := [
 	["print", "print(...)"], ["cls", "cls()"], ["line", "line(x1, y1, x2, y2)"], ["color", "color(r, g, b)"],
 	["rect", "rect(x, y, width, height)"], ["circle", "circle(x, y, radius)"], ["plot", "plot(x, y)"],
+	["wait", "wait(channel)"], ["event", "event()"], ["port", "port(\"switch\")"], ["wired", "wired()"], ["dump", "dump(value)"],
 	["text", "text(x, y, words, size)"], ["screen", "screen(columns, rows)"], ["key", "key()"], ["keydown", "keydown(name)"],
 	["signal", "signal(channel)"], ["out", "out(channel, value)"], ["ports", "ports()"],
 	["sleep", "sleep(seconds)"], ["time", "time()"], ["stop", "stop()"], ["say", "say(text)"],
@@ -237,9 +239,24 @@ const LUA_HELP := """[b][color=#5ff2ff]THIS COMPUTER[/color][/b]
 [color=#5ff2ff]sleep(seconds)[/color]   [color=#5ff2ff]time()[/color]   [color=#5ff2ff]stop()[/color]
 
 [b][color=#5ff2ff]WIRES[/color][/b]
-[color=#5ff2ff]ports()[/color]  channels wired to this computer
+[color=#5ff2ff]port("switch")[/color]  the channel of the
+  switch wired here; [color=#5ff2ff]port("lamp", 2)[/color]
+  the second lamp. nil if there is none
+[color=#5ff2ff]ports()[/color]  every channel wired here
+[color=#5ff2ff]wired()[/color]  the same, each with its kind
 [color=#5ff2ff]signal(ch)[/color]  read a channel (0 = off)
 [color=#5ff2ff]out(ch, value)[/color]  set a channel
+[color=#5ff2ff]wait(ch)[/color]  sleep until it changes;
+  gives the new value. [color=#5ff2ff]wait()[/color] waits
+  for anything wired: channel, value
+
+[b][color=#5ff2ff]EVENTS[/color][/b]
+[color=#5ff2ff]event()[/color]  sleep until something
+  happens, then say what:
+  "signal", channel, value
+  "message", text, from
+  "key", name, who
+[color=#5ff2ff]event(seconds)[/color]  nil if nothing did
 
 [b][color=#5ff2ff]PLAYERS AND SOUND[/color][/b]
 [color=#5ff2ff]say(text)[/color]  speak in chat nearby
@@ -265,6 +282,8 @@ const LUA_HELP := """[b][color=#5ff2ff]THIS COMPUTER[/color][/b]
 [color=#5ff2ff]waiting()[/color]  messages queued
 [color=#5ff2ff]store(key, value)[/color]  [color=#5ff2ff]fetch(key)[/color]  kept
   through restarts, 64 per computer
+[color=#5ff2ff]dump(value)[/color]  a table as readable
+  text: print(dump(t))
 
 [b][color=#5ff2ff]LUA 5.1[/color][/b]
 The whole language, with [color=#ffd75f]string table math
@@ -886,6 +905,13 @@ func _build_ui() -> void:
 		fb.focus_mode = Control.FOCUS_NONE
 		fb.pressed.connect(def[1])
 		ed_find_row.add_child(fb)
+	ed_error = Label.new()  # the latest mistake, in full, under the program
+	ed_error.add_theme_font_override("font", mono)
+	ed_error.add_theme_font_size_override("font_size", 13)
+	ed_error.modulate = Color("ff5c8a")
+	ed_error.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	ed_error.visible = false
+	eb.add_child(ed_error)
 	ed_status = Label.new()
 	ed_status.add_theme_font_override("font", mono)
 	ed_status.add_theme_font_size_override("font_size", 12)
@@ -1357,6 +1383,9 @@ func _on_message(type: int, sp: StreamPeerBuffer) -> void:
 				if c.objs.has(o.id) and c.objs[o.id].has("_off"):
 					o["_off"] = c.objs[o.id]["_off"]  # a moving piece keeps its place when edited
 				c.objs[o.id] = o
+				if editor.visible and not ed_target.is_empty() and int(ed_target.id) == int(o.id) and ed_target.cx == c.cx and ed_target.cz == c.cz \
+						and int(o.kind) == Objects.COMPUTER:
+					ed_title.text = "Computer  -  Lua 5.1      " + _wired_summary(o)  # wiring changed while the editor was open
 				c.dirty = true
 				solids_dirty = true
 				wires_dirty = true
@@ -1544,6 +1573,10 @@ func _on_message(type: int, sp: StreamPeerBuffer) -> void:
 			var prefix := Net.get_str(sp)  # the speaker's rank, if it has one
 			var prefix_col := Color8(sp.get_u8(), sp.get_u8(), sp.get_u8())
 			_say(("* " + text) if from == "*" else ("%s: %s" % [from, text]), prefix, prefix_col)
+			# the chat is behind the editor: a mistake found on saving belongs in the editor too
+			if from == "*" and editor.visible and text.begins_with("saved, but the new text has a mistake ("):
+				var inner := text.trim_prefix("saved, but the new text has a mistake (")
+				_ed_show_error(inner.substr(0, inner.rfind(")")) + "   (the old program is still running)")
 		Net.ERROR:
 			status.text = "server: " + Net.get_str(sp)
 
@@ -2643,7 +2676,7 @@ func _open_editor(c: Dictionary, o: Dictionary) -> void:
 	editor.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
 	match int(o.kind):
 		Objects.COMPUTER:
-			ed_title.text = "Computer  -  Lua 5.1" + ("" if o.get("ports", []).is_empty() else "      wired to channel " + ", ".join(o.ports.map(func(p): return str(p))) + "  (ports())")
+			ed_title.text = "Computer  -  Lua 5.1      " + _wired_summary(o)
 		Objects.GATE:
 			ed_title.text = "Warp gate  -  write  name>target   (for example  home>tower)"
 		Objects.TIMER:
@@ -2682,6 +2715,26 @@ func _open_editor(c: Dictionary, o: Dictionary) -> void:
 	_refresh_screen("%d,%d,%d" % [c.cx, c.cz, o.id])
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	ed_text.grab_focus()
+
+
+## What is wired to a computer, in the order ports() gives it:
+## "wired: 1 switch (channel 1000)  2 lamp (channel 1001)".
+func _wired_summary(o: Dictionary) -> String:
+	var ports: Array = o.get("ports", [])
+	if ports.is_empty():
+		return "nothing wired yet (wire tool: key 8)"
+	var parts: Array[String] = []
+	for i in ports.size():
+		var what := "wire"
+		for c in chunks.values():
+			for other in c.objs.values():
+				if int(other.get("ch", 0)) == int(ports[i]) and (Objects.uses_channel(int(other.kind)) or Objects.is_logic(int(other.kind))):
+					what = Objects.kind_name(int(other.kind))
+					break
+			if what != "wire":
+				break
+		parts.append("%d %s (channel %d)" % [i + 1, what, ports[i]])
+	return "wired:  " + "   ".join(parts)
 
 
 func _ed_is_code() -> bool:
@@ -2742,8 +2795,30 @@ func _ed_status_update() -> void:
 		ed_status.text += "      " + ed_note
 
 
+## Shows an error ("line 12: ...") in the editor: tints its line, moves the
+## caret there, and puts the message in the status line, where it is not
+## cut into 40-column pieces like on the computer's screen.
+func _ed_show_error(msg: String) -> void:
+	var digits := ""
+	if msg.begins_with("line "):
+		for ch in msg.substr(5, 6):
+			if ch < "0" or ch > "9":
+				break
+			digits += ch
+	if digits != "":
+		var line := clampi(int(digits) - 1, 0, ed_text.get_line_count() - 1)
+		_ed_mark_error(line)
+		if ed_text.get_caret_line() != line:
+			ed_text.set_caret_line(line)
+			ed_text.set_caret_column(ed_text.get_line(line).length())
+	ed_error.text = msg
+	ed_error.visible = true
+
+
 ## Tints the line an error message points at (-1 clears it).
 func _ed_mark_error(line: int) -> void:
+	if line < 0 and ed_error != null:
+		ed_error.visible = false
 	if ed_err_line >= 0 and ed_err_line < ed_text.get_line_count():
 		ed_text.set_line_background_color(ed_err_line, Color(0, 0, 0, 0))
 	ed_err_line = -1
@@ -3033,13 +3108,7 @@ func _refresh_screen(k: String) -> void:
 		var shown: String = s[1]
 		var err: int = shown.rfind("! line ") if not s[0] else -1
 		if err >= 0:
-			var digits := ""
-			for ch in shown.substr(err + 7, 6):
-				if ch < "0" or ch > "9":
-					break
-				digits += ch
-			if digits != "":
-				_ed_mark_error(int(digits) - 1)
+			_ed_show_error(shown.substr(err + 2).replace("\n", ""))
 	var parts := k.split(",")
 	var c = chunks.get(parts[0] + "," + parts[1])
 	if c != null and c.labels != null:
@@ -3296,6 +3365,28 @@ func _chat_submitted(text: String) -> void:
 				print("EXAMPLES %d last starts: %s" % [LuaExamples.LIST.size(), ed_text.get_line(0)])
 		"/_edstate":
 			print("EDITOR err_line=%d status=%s screen=%s" % [ed_err_line, ed_status.text, ed_screen.text.replace("\n", " | ")])
+		"/_wirenear", "/_edopen":  # test hooks: wire the first switch found to the first computer; open its editor
+			var comp := {}
+			var sw := {}
+			var comp_chunk := {}
+			for c in chunks.values():
+				for o in c.objs.values():
+					if int(o.kind) == Objects.COMPUTER and comp.is_empty():
+						comp = o
+						comp_chunk = c
+					elif int(o.kind) == Objects.SWITCH and sw.is_empty():
+						sw = {"cx": c.cx, "cz": c.cz, "id": o.id}
+			if comp.is_empty():
+				print("EDHOOK no computer")
+			elif a[0] == "/_edopen":
+				_open_editor(comp_chunk, comp)
+				print("EDHOOK title: ", ed_title.text)
+			elif not sw.is_empty():
+				_send_wire(sw, {"cx": comp_chunk.cx, "cz": comp_chunk.cz}, int(comp.id))
+		"/_edsave", "/_edrun":  # test hooks: put a program in the open editor and save or run it (\n for new lines)
+			if editor.visible:
+				ed_text.text = text.substr(text.find(" ") + 1).replace("\\n", "\n")
+				_editor_action(0 if a[0] == "/_edsave" else 1)
 		"/_wire":  # test hook: /_wire <id> <id> joins two pieces in your chunk
 			if nums.size() == 2:
 				_send_wire({"cx": cx, "cz": cz, "id": int(nums[0])}, {"cx": cx, "cz": cz}, int(nums[1]))

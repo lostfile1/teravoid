@@ -419,6 +419,9 @@ func TestEncryption(t *testing.T) {
 	if v := tc.ConnectionState().Version; v < tls.VersionTLS12 {
 		t.Fatalf("TLS version %x", v)
 	}
+	if !s.secure().cfg.SessionTicketsDisabled {
+		t.Fatal("session tickets must stay off: Godot's TLS drops the connection when one arrives")
+	}
 	tc.Write(frame(MsgPing)) // anything valid: here, a ping inside the encrypted connection
 	br := bufio.NewReader(tc)
 	if typ, _ := read(br); typ != MsgPong {
