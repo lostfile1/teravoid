@@ -1239,3 +1239,50 @@ func TestSaveChecksProgram(t *testing.T) {
 		t.Fatalf("wrapWords long word: %q", got)
 	}
 }
+
+// Pressing E on a door or slider opens and closes it, wired or not.
+func TestDoorsOpenByHand(t *testing.T) {
+	s, kat := newTestServer(t)
+	s.nextCh = 1500
+	s.place(kat, 0, 0, Object{Kind: KindDoor, X: 40, Y: 40, Z: 40, SX: 4, SY: 6, SZ: 1})
+	s.place(kat, 0, 0, Object{Kind: KindSlider, X: 80, Y: 40, Z: 40, SX: 4, SY: 6, SZ: 1})
+	s.place(kat, 0, 0, Object{Kind: KindSwitch, X: 120, Y: 40, Z: 40, SX: 2, SY: 2, SZ: 2})
+	obj := func(i int) *Object { return &s.store.Ensure(0, 0).Objects[i] }
+	for i := 0; i < 2; i++ {
+		if obj(i).Ch != 0 {
+			t.Fatal("a new door already has a channel")
+		}
+		s.use(kat, 0, 0, obj(i).ID)
+		ch := obj(i).Ch
+		if ch < firstWireCh || s.channels[ch] != 1 {
+			t.Fatalf("piece %d did not open: channel %d is %v", i, ch, s.channels[ch])
+		}
+		s.use(kat, 0, 0, obj(i).ID)
+		if obj(i).Ch != ch || s.channels[ch] != 0 {
+			t.Fatalf("piece %d did not close", i)
+		}
+	}
+	if obj(0).Ch == obj(1).Ch {
+		t.Fatal("two doors opened by hand share a channel: one would open the other")
+	}
+	// a door wired to a switch: either one works it, and they stay in step
+	s.wire(kat, 0, 0, obj(2).ID, 0, 0, obj(0).ID)
+	ch := obj(0).Ch
+	if ch == 0 || obj(2).Ch != ch {
+		t.Fatalf("wiring: switch on %d, door on %d", obj(2).Ch, ch)
+	}
+	s.use(kat, 0, 0, obj(0).ID) // the door, by hand
+	if s.channels[ch] != 1 {
+		t.Fatal("a wired door did not open by hand")
+	}
+	s.use(kat, 0, 0, obj(2).ID) // the switch
+	if s.channels[ch] != 0 {
+		t.Fatal("the switch did not close the door that was opened by hand")
+	}
+	// too far away to reach
+	kat.cx = 9
+	s.use(kat, 0, 0, obj(0).ID)
+	if s.channels[ch] != 0 {
+		t.Fatal("a door was opened from chunks away")
+	}
+}

@@ -563,6 +563,19 @@ func (s *server) use(p *player, cx, cz int64, id uint32) {
 		} else {
 			s.setChannel(o.Ch, 1)
 		}
+	case KindDoor, KindSlider:
+		// Opened and closed by hand. A door moves with its channel, so one
+		// that is not wired to anything is given a channel of its own first;
+		// a wired door flips its channel, which keeps its switch in step.
+		if o.Ch == 0 {
+			defer s.watch(p, objKey{cx, cz, id})()
+			s.moveToChannel(cx, cz, o, s.freshChannel())
+		}
+		if s.channels[o.Ch] != 0 {
+			s.setChannel(o.Ch, 0)
+		} else {
+			s.setChannel(o.Ch, 1)
+		}
 	case KindGate:
 		if ch, locked := gateChannel(o.Text); locked && s.channels[ch] == 0 {
 			s.tell(p, "this gate is closed")

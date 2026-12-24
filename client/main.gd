@@ -1652,6 +1652,8 @@ func _action(code: int) -> String:
 
 const USE_HINTS := {
 	Objects.SWITCH: "E  flip the switch",
+	Objects.DOOR: "E  open or close the door",
+	Objects.SLIDER: "E  slide it open or shut",
 	Objects.COMPUTER: "E  program this computer",
 	Objects.TERMINAL: "E  sit at the terminal",
 	Objects.DISPLAY: "E  choose which computer it shows",
@@ -2601,7 +2603,7 @@ func _use() -> void:
 		return
 	var o: Dictionary = aim.obj
 	match int(o.kind):
-		Objects.SWITCH:
+		Objects.SWITCH, Objects.DOOR, Objects.SLIDER:  # doors and sliders open and close by hand too
 			_send_obj_msg(Net.USE, aim.chunk, o.id)
 		Objects.COMPUTER, Objects.GATE, Objects.TIMER, Objects.DISPLAY, Objects.SIGN, Objects.LIFT, Objects.PISTON, Objects.CAMERA, Objects.SPEAKER, Objects.DELAY, Objects.DISK:
 			_open_editor(aim.chunk, o)
@@ -2629,7 +2631,8 @@ func _update_tool(delta: float) -> void:
 			ghost.mesh = Plants.single(o)
 			ghost.set_surface_override_material(0, line_mat)
 		else:
-			ghost.mesh = Objects.build_mesh([o], {})
+			# doors, sliders, lifts and pistons are drawn by the "movers" pass: ask for the pass this piece is in
+			ghost.mesh = Objects.build_mesh([o], {}, Objects.is_mover(int(o.kind)))
 			if ghost.mesh.get_surface_count() == 2:
 				ghost.set_surface_override_material(0, obj_fill_mat)
 				ghost.set_surface_override_material(1, line_mat)
@@ -3406,6 +3409,10 @@ func _chat_submitted(text: String) -> void:
 			if editor.visible:
 				ed_text.text = text.substr(text.find(" ") + 1).replace("\\n", "\n")
 				_editor_action(0 if a[0] == "/_edsave" else 1)
+		"/_use":  # test hook: press E on whatever is in front of you
+			aim = _raycast()
+			print("USEHOOK aiming at kind ", aim.obj.kind if aim.get("obj") != null else -1, " id ", aim.obj.id if aim.get("obj") != null else -1, "  channels ", channels)
+			_use()
 		"/_wire":  # test hook: /_wire <id> <id> joins two pieces in your chunk
 			if nums.size() == 2:
 				_send_wire({"cx": cx, "cz": cz, "id": int(nums[0])}, {"cx": cx, "cz": cz}, int(nums[1]))

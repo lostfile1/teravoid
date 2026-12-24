@@ -143,6 +143,8 @@ like a trace on a circuit board (brighter while the channel is on).
   work them: a door slides up, a slider slides sideways, a lift rises and
   carries whoever stands on it, and a piston pushes forward and shoves you
   along. Press E on a lift or piston to set how many metres it travels.
+  Doors and sliders also open and close by hand: press E on one. A door
+  wired to a switch stays in step with it, whichever you use.
 - **Signs**: a board that shows whatever you type on it (press E).
 - **Round pieces**: cylinder, sphere and arch. You can walk through an arch;
   cylinders and spheres collide as their bounding box.
