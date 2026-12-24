@@ -1,0 +1,93 @@
+# Builds the ready-made downloads (the game and the server for every
+# platform) with tools/build-release.sh.
+#
+# - When you publish a release on GitHub, the files are built from that
+#   release's tag and attached to it. The tag is the version: v0.2.0 -> 0.2.0.
+# - When the build script or this file changes, it runs as a check and keeps
+#   the files for a week under the run's "Artifacts".
+name: Downloads
+
+on:
+  release:
+    types: [published]
+  push:
+    branches: [main]
+    paths:
+      - tools/build-release.sh
+      - .github/workflows/downloads.yml
+      - client/export_presets.cfg
+  workflow_dispatch:
+
+permissions:
+  contents: write   # to attach files to a release
+
+env:
+  GODOT_VERSION: 4.8-stable
+  GODOT_TEMPLATES: 4.8.stable
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.23"
+          cache-dependency-path: server/go.mod
+
+      - name: Server tests
+        run: cd server && go test .
+
+      - name: Godot and its export templates (kept between runs)
+        id: godot-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/godot
+            ~/.local/share/godot/export_templates
+          key: godot-${{ env.GODOT_VERSION }}-linux-windows
+
+      - name: Download Godot
+        if: steps.godot-cache.outputs.cache-hit != 'true'
+        run: |
+          set -e
+          base="https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}"
+          mkdir -p ~/godot ~/.local/share/godot/export_templates/${GODOT_TEMPLATES}
+          curl -fsSL -o /tmp/godot.zip "$base/Godot_v${GODOT_VERSION}_linux.x86_64.zip"
+          unzip -q -j /tmp/godot.zip -d ~/godot
+          mv ~/godot/Godot_v${GODOT_VERSION}_linux.x86_64 ~/godot/godot
+          curl -fsSL -o /tmp/templates.tpz "$base/Godot_v${GODOT_VERSION}_export_templates.tpz"
+          unzip -q -j /tmp/templates.tpz \
+            templates/version.txt \
+            templates/linux_release.x86_64 templates/linux_debug.x86_64 \
+            templates/windows_release_x86_64.exe templates/windows_debug_x86_64.exe \
+            templates/windows_release_x86_64_console.exe templates/windows_debug_x86_64_console.exe \
+            -d ~/.local/share/godot/export_templates/${GODOT_TEMPLATES}
+          rm /tmp/godot.zip /tmp/templates.tpz
+
+      - name: Version
+        id: version
+        run: |
+          if [ "${{ github.event_name }}" = "release" ]; then
+            tag="${{ github.event.release.tag_name }}"
+            echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
+          else
+            echo "version=0.0.0-$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build the downloads
+        run: GODOT=~/godot/godot tools/build-release.sh "${{ steps.version.outputs.version }}"
+
+      - name: Keep the files with this run
+        uses: actions/upload-artifact@v4
+        with:
+          name: teravoid-${{ steps.version.outputs.version }}
+          path: dist/*
+          retention-days: 7
+
+      - name: Attach the files to the release
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ github.event.release.tag_name }}" dist/* --clobber
