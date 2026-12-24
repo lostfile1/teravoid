@@ -4,6 +4,8 @@ server/data/
 *.pem
 
 # builds
+build/
+dist/
 server/server
 server/teravoid-server
 *.exe
@@ -12,7 +14,6 @@ server/teravoid-server
 .godot/
 *.uid
 *.import
-export_presets.cfg
 
 # big media
 *.mp4

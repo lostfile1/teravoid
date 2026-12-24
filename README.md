@@ -1,4 +1,23 @@
+<p align="center"><img src="client/icon.png" width="128" height="128" alt="TeraVoid icon"></p>
+
 # TeraVoid
+
+## Download
+
+Ready-made builds are on the [releases page](https://github.com/lostfile1/teravoid/releases/latest). Nothing to install first.
+
+| You want to | Download |
+|---|---|
+| Play on Linux | `TeraVoid-…-linux-x86_64.tar.gz` |
+| Play on Windows | `TeraVoid-…-windows-x86_64.zip` |
+| Run a server on Linux | `teravoid-server-…-linux-x86_64.tar.gz` (or `linux-arm64` for a Raspberry Pi) |
+| Run a server on Windows | `teravoid-server-…-windows-x86_64.zip` |
+| Run a server on a Mac | `teravoid-server-…-macos-arm64.tar.gz` (Apple chips) or `macos-x86_64` (Intel) |
+
+Unpack, then start `TeraVoid` to play or `teravoid-server` to host; each
+download has a short README. The game and the server must be the same
+version. Windows will warn that the program is not signed by a company:
+choose "More info", then "Run anyway". To build from source instead, read on.
 
 ![TeraVoid](screenshots/teravoid-screenshot.png)
 
@@ -707,3 +726,11 @@ TeraVoid is released under the MIT licence: see `LICENSE`.
 
 The Lua interpreter in `server/internal/lua/` is GopherLua, also MIT, with
 its own licence file in that folder.
+
+## Making the downloads
+
+`tools/build-release.sh 0.1.0` builds everything on the releases page into
+`dist/`: the game for Linux and Windows and the server for Linux, Windows
+and macOS, with a `SHA256SUMS.txt`. It needs Go, zip, tar and Godot 4.8 with
+its export templates (`GODOT=/path/to/godot` if it is not called `godot`).
+The icon is `client/icon.svg`; `icon.png` and `icon.ico` are made from it.

@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+<defs>
+  <clipPath id="tile"><rect x="0" y="0" width="1024" height="1024" rx="200" ry="200"/></clipPath>
+  <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#05030f"/><stop offset="0.58" stop-color="#0d0624"/><stop offset="0.6" stop-color="#02010a"/><stop offset="1" stop-color="#000000"/>
+  </linearGradient>
+</defs>
+<g clip-path="url(#tile)">
+<rect width="1024" height="1024" fill="url(#sky)"/>
+<path d="M 408 600 L -248 1064 M 434 600 L -58 1064 M 460 600 L 132 1064 M 486 600 L 322 1064 M 512 600 L 512 1064 M 538 600 L 702 1064 M 564 600 L 892 1064 M 590 600 L 1082 1064 M 616 600 L 1272 1064 M -40 617.8 L 1064 617.8 M -40 666.6 L 1064 666.6 M -40 743.8 L 1064 743.8 M -40 848.4 L 1064 848.4 M -40 979.6 L 1064 979.6" fill="none" stroke="#7a5cff" stroke-width="49.5" stroke-opacity="0.1" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M 408 600 L -248 1064 M 434 600 L -58 1064 M 460 600 L 132 1064 M 486 600 L 322 1064 M 512 600 L 512 1064 M 538 600 L 702 1064 M 564 600 L 892 1064 M 590 600 L 1082 1064 M 616 600 L 1272 1064 M -40 617.8 L 1064 617.8 M -40 666.6 L 1064 666.6 M -40 743.8 L 1064 743.8 M -40 848.4 L 1064 848.4 M -40 979.6 L 1064 979.6" fill="none" stroke="#7a5cff" stroke-width="27.0" stroke-opacity="0.2" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M 408 600 L -248 1064 M 434 600 L -58 1064 M 460 600 L 132 1064 M 486 600 L 322 1064 M 512 600 L 512 1064 M 538 600 L 702 1064 M 564 600 L 892 1064 M 590 600 L 1082 1064 M 616 600 L 1272 1064 M -40 617.8 L 1064 617.8 M -40 666.6 L 1064 666.6 M -40 743.8 L 1064 743.8 M -40 848.4 L 1064 848.4 M -40 979.6 L 1064 979.6" fill="none" stroke="#7a5cff" stroke-width="15.3" stroke-opacity="0.45" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M 408 600 L -248 1064 M 434 600 L -58 1064 M 460 600 L 132 1064 M 486 600 L 322 1064 M 512 600 L 512 1064 M 538 600 L 702 1064 M 564 600 L 892 1064 M 590 600 L 1082 1064 M 616 600 L 1272 1064 M -40 617.8 L 1064 617.8 M -40 666.6 L 1064 666.6 M -40 743.8 L 1064 743.8 M -40 848.4 L 1064 848.4 M -40 979.6 L 1064 979.6" fill="none" stroke="#7a5cff" stroke-width="9.0" stroke-opacity="1.0" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M -40 600 L 1064 600" fill="none" stroke="#35f0ff" stroke-width="88.0" stroke-opacity="0.1" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M -40 600 L 1064 600" fill="none" stroke="#35f0ff" stroke-width="48.0" stroke-opacity="0.2" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M -40 600 L 1064 600" fill="none" stroke="#35f0ff" stroke-width="27.2" stroke-opacity="0.45" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M -40 600 L 1064 600" fill="none" stroke="#35f0ff" stroke-width="16.0" stroke-opacity="1.0" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M 512 150 L 662 335.0 L 512 560 L 362 335.0 Z M 512 150 L 512 560 M 362 335.0 L 662 335.0" fill="none" stroke="#ff2e97" stroke-width="99.0" stroke-opacity="0.1" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M 512 150 L 662 335.0 L 512 560 L 362 335.0 Z M 512 150 L 512 560 M 362 335.0 L 662 335.0" fill="none" stroke="#ff2e97" stroke-width="54.0" stroke-opacity="0.2" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M 512 150 L 662 335.0 L 512 560 L 362 335.0 Z M 512 150 L 512 560 M 362 335.0 L 662 335.0" fill="none" stroke="#ff2e97" stroke-width="30.6" stroke-opacity="0.45" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M 512 150 L 662 335.0 L 512 560 L 362 335.0 Z M 512 150 L 512 560 M 362 335.0 L 662 335.0" fill="none" stroke="#ff2e97" stroke-width="18.0" stroke-opacity="1.0" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+<rect x="6" y="6" width="1012" height="1012" rx="196" ry="196" fill="none" stroke="#2a1f5c" stroke-width="12"/>
+</svg>
