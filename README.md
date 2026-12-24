@@ -2,6 +2,11 @@
 
 # TeraVoid
 
+![TeraVoid](screenshots/teravoid-screenshot.png)
+
+Vectrex-style vector world: glowing lines on black, smooth terrain, Go server,
+Godot client.
+
 ## Download
 
 Ready-made builds are on the [releases page](https://github.com/lostfile1/teravoid/releases/latest). Nothing to install first.
@@ -19,10 +24,6 @@ download has a short README. The game and the server must be the same
 version. Windows will warn that the program is not signed by a company:
 choose "More info", then "Run anyway". To build from source instead, read on.
 
-![TeraVoid](screenshots/teravoid-screenshot.png)
-
-Vectrex-style vector world: glowing lines on black, smooth terrain, Go server,
-Godot client.
 
 ## Run
 
