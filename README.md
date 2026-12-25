@@ -30,7 +30,13 @@ choose "More info", then "Run anyway". To build from source instead, read on.
 Server (Go 1.23+, no dependencies, one `data/` folder holds the whole world):
 
     cd server
-    go run . -addr :7777 -data data
+    go build -o teravoid-server .
+    ./teravoid-server -addr :7777 -data data
+
+Build it once and it starts at once every time after; build again only when
+the code changes. (`go run .` works too, but it builds the program first
+every time, which takes from a second to ten or more; the server's own
+start-up line says how long the server itself took: "Ready in 7ms".)
 
 Client: open `client/` in Godot 4.3 or newer and press Play. You start on the
 server list: pick a server (it shows whether each one is up and how many are

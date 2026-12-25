@@ -1003,6 +1003,7 @@ func (s *server) console() {
 }
 
 func main() {
+	began := time.Now()
 	addr := flag.String("addr", ":7777", "listen address")
 	seed := flag.Uint64("seed", 87, "world seed (only used when creating a new world)")
 	dir := flag.String("data", "data", "folder for the saved world")
@@ -1117,7 +1118,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	log.Printf("TeraVoid server listening on %s (seed %d, data in %q)", ln.Addr(), s.seed, *dir)
+	log.Printf("TeraVoid server listening on %s (seed %d, data in %q). Ready in %s", ln.Addr(), s.seed, *dir, time.Since(began).Round(time.Millisecond))
 
 	go s.tickLoop()
 	go s.console()
