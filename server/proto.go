@@ -9,7 +9,7 @@ import (
 // str = u16 length + UTF-8. obj = u32 id, u8 kind, i16 x,y,z, u8 rot,
 // u8 sx,sy,sz, u8 color, u16 channel, str text.
 const (
-	ProtoVersion   = 17
+	ProtoVersion   = 18
 	MaxClientFrame = 70 * 1024
 
 	// client -> server
@@ -64,11 +64,12 @@ const (
 	MsgDirData    = 0x95 // u16 n, n x (str name, str address, u16 players)
 	MsgTune       = 0x96 // i64 cx, i64 cz, u32 id of the speaker, str notes
 	MsgLandmarks  = 0x98 // u8 n, n x (i64 cx, i64 cz, f32 x, f32 y, f32 z, u8 kind, u8 found, str name): the landmarks around you
-	MsgToast      = 0x99 // u8 kind (0 achievement, 1 discovery, 2 notice, 3 mail), str title, str text
+	MsgToast      = 0x99 // u8 kind (0 achievement, 1 discovery, 2 notice, 3 mail, 4 a request for money), str title, str text
 	MsgWeather    = 0x9A // u8 level: 0 calm .. 255 tempest, from the server's own load
 	MsgRank       = 0x9B // u32 id, str rank prefix, u8 r, u8 g, u8 b: what to write above a player
 	MsgCert       = 0xA0 // str certificate (PEM): the server's identity, sent unencrypted in answer to MsgSecure
 	MsgBuildData  = 0xA1 // str name, str author, u32 n, n bytes: a shared blueprint (the text of a .tvbp file)
+	MsgMoney      = 0xA2 // u8 economy on, i64 balance, str currency name: the player's money, for the screen
 	MsgCreatures  = 0x97 // u8 chunks, each: i64 cx, i64 cz, u8 n, n x (u8 kind, i16 x, i16 y, i16 z in 1/16 m, u8 heading, u8 state)
 )
 

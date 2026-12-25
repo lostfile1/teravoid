@@ -640,6 +640,9 @@ func (s *server) setText(p *player, cx, cz int64, id uint32, action uint8, text 
 			s.tell(p, "there is too much program text in this chunk; put this computer a little further away")
 			return
 		}
+		if o.Kind == KindComputer && o.Text != text {
+			o.Coder = p.fp // whoever writes the program is the one whose money it handles
+		}
 		o.Text = text
 		if o.Kind == KindDisk && diskName(text) != "" {
 			s.award(p, "librarian")
@@ -878,6 +881,12 @@ func (s *server) command(p *player, text string) {
 		return
 	}
 	switch f[0] {
+	case "/balance", "/bal":
+		f[0] = "/money"
+		fallthrough
+	case "/money", "/pay", "/accept", "/decline":
+		s.moneyCommand(p, f, text)
+		return
 	case "/motd", "/rules":
 		s.noticeCommand(p, f, text)
 		return
@@ -969,17 +978,37 @@ func (s *server) command(p *player, text string) {
 			s.tell(p, "you already have "+strconv.Itoa(mine)+" plots, the most allowed here; /unclaim one first")
 			return
 		}
-		s.claims = append(s.claims, claim{Cx: p.cx, Cz: p.cz, R: r, Owner: p.fp, Name: p.nick})
+		cost := s.plotCost(r)
+		if over {
+			cost = 0
+		}
+		if cost > 0 {
+			if problem := s.transfer(p.fp, ecoBank, cost, "a plot"); problem != "" {
+				s.tell(p, "a plot that size costs "+s.money(cost)+" here. "+problem)
+				return
+			}
+		}
+		s.claims = append(s.claims, claim{Cx: p.cx, Cz: p.cz, R: r, Owner: p.fp, Name: p.nick, Paid: cost})
 		s.saveClaims()
 		s.award(p, "landowner")
 		side := strconv.Itoa(int(2*r + 1))
-		s.tell(p, "this is now your plot: "+side+" x "+side+" chunks around you. /trust <name> lets a friend build here")
+		paid := ""
+		if cost > 0 {
+			paid = " It cost " + s.money(cost) + "; half comes back if you /unclaim it."
+		}
+		s.tell(p, "this is now your plot: "+side+" x "+side+" chunks around you. /trust <name> lets a friend build here."+paid)
 	case "/unclaim", "/unprotect":
 		kept := s.claims[:0]
 		n := 0
 		for _, c := range s.claims {
 			if c.covers(p.cx, p.cz) && (s.can(p, "claims") || c.Owner == p.fp) {
 				n++
+				if back := c.Paid / 2; back > 0 && s.ecoReady() { // to whoever paid for it, whoever removes it
+					s.acct(c.Owner, "")
+					if s.transfer(ecoBank, c.Owner, back, "a plot given up") == "" {
+						s.note(c.Owner, "your plot was given up: "+s.money(back)+" came back")
+					}
+				}
 				continue
 			}
 			kept = append(kept, c)
@@ -1113,6 +1142,9 @@ func (s *server) command(p *player, text string) {
 		s.tell(p, "server commands: /spawn, /tp <chunk x> <chunk z>, /who, /gates, /claim [size], /unclaim, /trust <name>, /untrust <name>, /plot, /protect [chunks], /unprotect, /kick <id>, /clearavatar <id>")
 		s.tell(p, "exploring: /achievements, /landmarks, /journey      letters: /mail, /mail <name#tag> <message>")
 		s.tell(p, "ranks: /rank shows yours and the others, /perms what a rank can be allowed")
+		if s.ecoReady() {
+			s.tell(p, "money: /money (yours, and how it is earned), /pay <name#tag> <amount>, /money log, /money top, /builds buy <name>")
+		}
 		s.tell(p, "this server: /motd, /rules, /key      shared builds: /builds, /bp share <name>, /bp get <name>")
 		if s.can(p, "inspect") || s.can(p, "rollback") {
 			s.tell(p, "griefing: /inspect [metres] shows who changed what around you; /rollback <name#tag> <30m|6h|2d> [near] undoes one player's changes")

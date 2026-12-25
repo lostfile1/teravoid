@@ -6,7 +6,7 @@ signal connected
 signal disconnected(reason: String)
 signal message(type: int, data: StreamPeerBuffer)
 
-const PROTO_VERSION := 17
+const PROTO_VERSION := 18
 
 # client -> server
 const HELLO := 0x01
@@ -60,6 +60,7 @@ const SECURE := 0x20  # sent first, unencrypted: start encryption
 const BUILD_PUT := 0x21   # share a blueprint with the server, in parts
 const BUILD_GET := 0x22   # ask for a shared blueprint
 const BUILD_DATA := 0xA1  # a shared blueprint arrives
+const MONEY := 0xA2       # how much money the player has
 const CERT := 0xA0    # the server's answer: its certificate
 const ERROR_MSG := 0x87
 

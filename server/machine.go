@@ -38,9 +38,16 @@ type Host interface {
 	Store(key, value string) bool         // keep a value that survives restarts; false when full
 	Load(key string) string
 	Beep(freq, seconds float64)
-	Tune(speaker, notes string)                         // play notes on the speaker piece with that name
-	Ports() []uint16                                    // the channels wired to this computer, in the order they were wired
-	Wired() []WiredPort                                 // the same channels, each with what kind of thing is on it
+	Tune(speaker, notes string) // play notes on the speaker piece with that name
+	Ports() []uint16            // the channels wired to this computer, in the order they were wired
+	Wired() []WiredPort         // the same channels, each with what kind of thing is on it
+	// money: a computer handles the money of whoever last wrote its program
+	Charge(who string, amount int64, what string) (id uint32, problem string) // ask a nearby player to pay
+	ChargeState(id uint32) int                                                // 0 waiting, 1 paid, 2 refused
+	Payout(who string, amount int64, what string) string                      // pay a nearby player; "" or why not
+	Balance() int64
+	Currency() string
+	Closest() string                                    // name#tag of the nearest player within reach, or ""
 	Module(name string) (string, bool)                  // the Lua source of a module on a disk nearby
 	Animals() (count int, nearest float64, kind string) // wildlife within sensing range; nearest is -1 if none
 	Weather() float64                                   // 0 calm .. 1 tempest: how hard the server is working

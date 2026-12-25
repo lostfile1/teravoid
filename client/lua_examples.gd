@@ -62,6 +62,66 @@ while true do
   end
 end
 """],
+	["Shop: a door that costs money", """-- A toll door. Wire a switch and a door to this computer (wire tool, key 8).
+-- Flipping the switch asks whoever is nearest to pay; if they do, the door opens.
+-- The money goes to whoever wrote this program: build shops on your own plot,
+-- so nobody else can rewrite them.
+local PRICE = 5
+local switch, door = port("switch"), port("door")
+if not (switch and door) then
+  print("wire a switch and a door to me first")
+  stop()
+end
+out(door, 0)
+print("TOLL DOOR")
+print(PRICE .. " " .. currency() .. " to pass")
+while true do
+  wait(switch)
+  local customer = who()
+  if customer then
+    print("asking " .. customer .. "...")
+    local paid, why = charge(customer, PRICE, "the toll door")
+    if paid then
+      print("thank you!")
+      beep(880, 0.1)
+      out(door, 1)
+      sleep(4)
+      out(door, 0)
+    else
+      print("not paid: " .. tostring(why))
+    end
+  end
+end
+"""],
+	["Arcade: guess the number, win a prize", """-- Place a terminal, press E on it and type: arcade
+-- Sit at the terminal (E), press Enter and type a number from 1 to 5.
+-- A game costs 2; a right guess wins 8. The prizes come out of YOUR money,
+-- so set the odds so the machine does not lose: here 1 in 5 wins 8 for 2.
+name("arcade")
+local COST, PRIZE = 2, 8
+print("GUESS 1-5.  " .. COST .. " to play, win " .. PRIZE)
+while true do
+  local guess, from = recv(1)
+  local n = tonumber(guess or "")
+  local player = who()
+  if n and n >= 1 and n <= 5 and player then
+    if balance() < PRIZE then
+      print("the machine is out of prize money")
+    elseif charge(player, COST, "a guess at the arcade") then
+      local secret = math.random(1, 5)
+      if n == secret then
+        print(player .. " WINS! it was " .. secret)
+        payout(player, PRIZE, "arcade prize")
+        beep(880, 0.1)
+        beep(1175, 0.2)
+      else
+        print("no: it was " .. secret)
+        beep(200, 0.2)
+      end
+    end
+  end
+end
+"""],
 	["Count visitors with a camera", """-- Place a camera here, press E on it and type: counter
 -- The camera tells this computer when someone comes within 12 m.
 name("counter")

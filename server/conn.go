@@ -262,6 +262,7 @@ func (s *server) handle(conn net.Conn) {
 	p.send(w.done())
 	p.send(weatherMsg(s.weather.sent))
 	s.crownOwner(p)
+	s.ecoJoin(p)
 	for _, line := range s.welcome() {
 		s.tell(p, line)
 	}
@@ -333,6 +334,7 @@ func (s *server) handle(conn net.Conn) {
 		if s.players[p.id] == p {
 			delete(s.players, p.id)
 			s.savePlayer(p)
+			s.ecoLeave(p)
 			for _, vm := range s.comps { // nobody is holding a key down for them any more
 				vm.ReleaseKeys(p.nick + "#" + p.tag)
 			}

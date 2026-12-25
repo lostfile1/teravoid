@@ -62,6 +62,7 @@ type Object struct {
 	Color      uint8
 	Ch         uint16
 	Owner      string
+	Coder      string // a computer: who last wrote its program, whose money it handles ("" = the owner)
 	Text       string
 	Data       map[string]string // a computer's saved values (never sent to clients)
 	Ports      []uint16          // a computer: the channels wired to it, in the order they were wired; a logic gate: its inputs

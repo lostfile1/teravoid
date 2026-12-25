@@ -267,6 +267,7 @@ func (s *server) award(p *player, id string) {
 	p.ach[id] = time.Now().Unix()
 	s.savePlayer(p)
 	s.toast(p, 0, a.title, a.text)
+	s.earn(p, s.eco.achReward, "achievement: "+a.title)
 	line := chatMsg("*", fmt.Sprintf("%s#%s earned: %s", p.nick, p.tag, a.title))
 	if id == "longway" {
 		line = chatMsg("*", fmt.Sprintf("%s#%s has reached the Decade Spire. THE LONG WAY is theirs.", p.nick, p.tag))
@@ -393,6 +394,7 @@ func (s *server) exploreTick(now time.Time) {
 			}
 			s.savePlayer(p)
 			s.toast(p, 1, lm.name, fmt.Sprintf("Landmark discovered. That is %d so far.", len(p.found)))
+			s.earn(p, s.eco.lmReward, "found "+lm.name)
 			s.sendLandmarks(p, p.lmNear)
 			s.award(p, "finder")
 			if len(p.found) >= 5 {

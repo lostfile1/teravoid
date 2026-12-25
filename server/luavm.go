@@ -950,6 +950,70 @@ func (vm *LuaVM) open() {
 		L.Push(lua.LNil)
 		return 1
 	})
+	// ---- money ----
+	// who() is the name#tag of the nearest player, if one is close; nil otherwise.
+	set("who", func(L *lua.LState) int {
+		if name := vm.host.Closest(); name != "" {
+			L.Push(lua.LString(name))
+		} else {
+			L.Push(lua.LNil)
+		}
+		return 1
+	})
+	// charge(player, amount, what for) asks a nearby player to pay whoever
+	// wrote this program. The player sees the request and types /accept or
+	// /decline; this waits for their answer (up to half a minute) and gives
+	// true if they paid, or false and why not.
+	set("charge", func(L *lua.LState) int {
+		id, problem := vm.host.Charge(text(L, 1), int64(num(L, 2)), L.OptString(3, ""))
+		if problem != "" {
+			L.Push(lua.LFalse)
+			L.Push(lua.LString(problem))
+			return 2
+		}
+		for n := (ecoAskSeconds + 5) * ticksPerSecond; n > 0; n-- {
+			if !vm.waitTick() {
+				vm.check(L)
+			}
+			vm.budget = luaStepsPerTick
+			if n%4 != 0 { // look five times a second
+				continue
+			}
+			switch vm.host.ChargeState(id) {
+			case 1:
+				L.Push(lua.LTrue)
+				return 1
+			case 2:
+				L.Push(lua.LFalse)
+				L.Push(lua.LString("they did not pay"))
+				return 2
+			}
+		}
+		L.Push(lua.LFalse)
+		L.Push(lua.LString("they did not answer"))
+		return 2
+	})
+	// payout(player, amount, what for) pays a nearby player from the money of
+	// whoever wrote this program: true, or false and why not.
+	set("payout", func(L *lua.LState) int {
+		vm.charge(2048)
+		if problem := vm.host.Payout(text(L, 1), int64(num(L, 2)), L.OptString(3, "")); problem != "" {
+			L.Push(lua.LFalse)
+			L.Push(lua.LString(problem))
+			return 2
+		}
+		L.Push(lua.LTrue)
+		return 1
+	})
+	// balance() is the money of whoever wrote this program; currency() what the money is called.
+	set("balance", func(L *lua.LState) int {
+		L.Push(lua.LNumber(vm.host.Balance()))
+		return 1
+	})
+	set("currency", func(L *lua.LState) int {
+		L.Push(lua.LString(vm.host.Currency()))
+		return 1
+	})
 	// dump(value) is a value as readable text: tables show what is in them.
 	set("dump", func(L *lua.LState) int {
 		var b strings.Builder

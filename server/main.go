@@ -57,6 +57,7 @@ type claim struct {
 	Owner     string
 	Name      string
 	Trusted   map[string]string // key fingerprint -> name of each player allowed to build here
+	Paid      int64             `json:",omitempty"` // what the plot cost; half comes back when it is given up
 }
 
 func (c *claim) covers(cx, cz int64) bool { return near(cx, c.Cx, c.R) && near(cz, c.Cz, c.R) }
@@ -95,6 +96,11 @@ type player struct {
 	journeyLeft time.Time // when they last were at the origin
 	spireTold   bool
 	lastMail    time.Time
+	lastPay     time.Time
+	ecoCx       int64 // where they were a minute ago: moving about is what earns the wage
+	ecoCz       int64
+	ecoX        float32
+	ecoZ        float32
 	lastBuild   time.Time
 	buildName   string
 	buildData   []byte
@@ -149,6 +155,7 @@ type server struct {
 	spawn     spawnPoint
 	jr        journal
 	builds    map[string]*buildMeta
+	eco       economy
 	owners    []string
 	motd      string
 	id        *identity
@@ -279,6 +286,7 @@ func (s *server) saveAll() {
 		saveJSON(filepath.Join(s.dir, "moddata.json"), s.modData)
 	}
 	s.jFlush(true)
+	s.ecoSave()
 	s.store.Flush()
 	s.lastSave = time.Now()
 }
@@ -288,6 +296,8 @@ func (s *server) saveAll() {
 type compHost struct {
 	s        *server
 	key      objKey
+	payStart time.Time // payouts are counted by the minute
+	pays     int
 	lastSay  time.Time
 	lastBeep time.Time
 	lastTune time.Time
@@ -563,16 +573,24 @@ func (h *modHost) Say(text string) {
 	h.s.broadcast(b)
 	h.s.mu.Unlock()
 }
-func (h *modHost) Print(line string)               { log.Printf("mod %s: %s", h.name, line) }
-func (h *modHost) Nearest() float64                { return -1 }
-func (h *modHost) Beep(float64, float64)           {}
-func (h *modHost) Ports() []uint16                 { return nil }
-func (h *modHost) Wired() []WiredPort              { return nil }
-func (h *modHost) Module(string) (string, bool)    { return "", false }
-func (h *modHost) Animals() (int, float64, string) { return 0, -1, "" }
-func (h *modHost) Lure()                           {}
-func (h *modHost) Weather() float64                { return h.s.weatherLevel() }
-func (h *modHost) Scare()                          {}
+func (h *modHost) Print(line string)     { log.Printf("mod %s: %s", h.name, line) }
+func (h *modHost) Nearest() float64      { return -1 }
+func (h *modHost) Beep(float64, float64) {}
+func (h *modHost) Ports() []uint16       { return nil }
+func (h *modHost) Wired() []WiredPort    { return nil }
+func (h *modHost) Charge(string, int64, string) (uint32, string) {
+	return 0, "mods do not handle money"
+}
+func (h *modHost) ChargeState(uint32) int              { return 2 }
+func (h *modHost) Payout(string, int64, string) string { return "mods do not handle money" }
+func (h *modHost) Balance() int64                      { return 0 }
+func (h *modHost) Currency() string                    { return "" }
+func (h *modHost) Closest() string                     { return "" }
+func (h *modHost) Module(string) (string, bool)        { return "", false }
+func (h *modHost) Animals() (int, float64, string)     { return 0, -1, "" }
+func (h *modHost) Lure()                               {}
+func (h *modHost) Weather() float64                    { return h.s.weatherLevel() }
+func (h *modHost) Scare()                              {}
 func (h *modHost) Store(key, value string) bool {
 	h.s.mu.Lock()
 	defer h.s.mu.Unlock()
@@ -644,6 +662,12 @@ func (s *server) tickLoop() {
 			}
 			if n%20 == 11 {
 				s.jFlush(false) // the journal reaches its file within a second
+			}
+			if n%(20*60) == 17 {
+				s.ecoMinute()
+			}
+			if n%(20*30) == 19 {
+				s.ecoSave()
 			}
 			if n%(20*3600) == 13 {
 				s.jPrune()
@@ -927,6 +951,10 @@ func (s *server) console() {
 			for _, l := range s.rankCmd([]string{"set", arg, to}, nil) {
 				fmt.Println(l)
 			}
+		case "money":
+			for _, l := range s.moneyAdmin(strings.Fields(arg), nil) {
+				fmt.Println(l)
+			}
 		case "rollback":
 			s.rollbackCmd(strings.Fields(arg), nil, func(line string) { fmt.Println(line) })
 		case "setspawn":
@@ -965,7 +993,7 @@ func (s *server) console() {
 				}
 				break
 			}
-			fmt.Println("commands: status, list, say <text>, kick <id>, admin <id>, unadmin <id>, rank (rank help), rollback <name#tag> <30m|6h|2d>, spawn, setspawn <chunk x> <chunk z> | reset, clearavatar <id>, avatars on|off, save, backup, stop")
+			fmt.Println("commands: status, list, say <text>, kick <id>, admin <id>, unadmin <id>, rank (rank help), money give|take|set <name#tag> <amount>, rollback <name#tag> <30m|6h|2d>, spawn, setspawn <chunk x> <chunk z> | reset, clearavatar <id>, avatars on|off, save, backup, stop")
 			fmt.Println("          ban <who> [reason], banip <who> [reason], unban <who>, bans, whitelist on|off|add <who>|remove <who>|list")
 			fmt.Println("          <who> is a player id from list, or name#tag")
 			fmt.Println("          weather, weather <0-100> (hold it there, to see what it looks like), weather auto")
@@ -985,6 +1013,13 @@ func main() {
 	journalDays := flag.Int("journal-days", 30, "days of the change journal to keep, for /inspect and /rollback (0 = keep it all)")
 	claimSize := flag.Int("claim-size", 2, "largest plot a player may claim, in chunks out from the middle (2 = 5 x 5 chunks)")
 	claimMax := flag.Int("claim-max", 3, "how many plots one player may claim")
+	ecoOn := flag.Bool("economy", true, "money: players earn it by playing and spend it on plots, shared builds and at each other's computers")
+	ecoName := flag.String("currency", "credits", "what the money is called")
+	ecoStart := flag.Int64("start-money", 100, "money a new player begins with")
+	ecoWage := flag.Int64("wage", 10, "money earned for every 10 minutes of play (moving about, not standing still)")
+	ecoAch := flag.Int64("reward-achievement", 25, "money for earning an achievement")
+	ecoLm := flag.Int64("reward-landmark", 50, "money for finding a landmark")
+	ecoPlot := flag.Int64("plot-price", 10, "what a plot costs, per chunk it covers (/claim 1 covers 9 chunks); half comes back on /unclaim")
 	allowTP := flag.Bool("tp", true, "let every player use /tp (admins always can)")
 	voice := flag.Bool("voice", true, "relay voice chat between nearby players")
 	listWho := flag.Bool("list-players", true, "tell server lists who is online (for friends lists)")
@@ -1044,6 +1079,12 @@ func main() {
 	loadJSON(filepath.Join(*dir, "gates.json"), &s.gates)
 	loadJSON(filepath.Join(*dir, "claims.json"), &s.claims)
 	s.book() // ranks and who has them
+	money := cleanText(*ecoName, 16, false)
+	if money == "" {
+		money = "credits"
+	}
+	s.eco = economy{on: *ecoOn, currency: money, start: max(0, *ecoStart), wage: max(0, *ecoWage), achReward: max(0, *ecoAch), lmReward: max(0, *ecoLm), plotPrice: max(0, *ecoPlot)}
+	s.ecoReady()
 	s.motd = *motd
 	var ownerProblems []string
 	s.owners, ownerProblems = parseOwners(*owner)

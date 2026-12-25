@@ -40,10 +40,35 @@ func (h *testHost) Beep(f, sec float64)               { h.set(999, f+sec) }
 func (h *testHost) Tune(sp, notes string)             { h.said = append(h.said, "tune:"+sp+"="+notes) }
 func (h *testHost) Ports() []uint16                   { return []uint16{1000, 7} }
 func (h *testHost) Wired() []WiredPort                { return []WiredPort{{1000, "switch"}, {7, "lamp"}} }
-func (h *testHost) Animals() (int, float64, string)   { return 3, 4.5, "critter" }
-func (h *testHost) Lure()                             { h.said = append(h.said, "lure") }
-func (h *testHost) Weather() float64                  { return 0.5 }
-func (h *testHost) Scare()                            { h.said = append(h.said, "scare") }
+
+// money, as a test double: charges are answered by channel 9000 (1 pays, 2 refuses)
+func (h *testHost) Charge(who string, amount int64, what string) (uint32, string) {
+	if who == "nobody#000000" {
+		return 0, "nobody called " + who + " is close enough"
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.said = append(h.said, fmt.Sprintf("charge %s %d %s", who, amount, what))
+	h.ch[9000] = 0 // each request starts unanswered
+	return 7, ""
+}
+func (h *testHost) ChargeState(id uint32) int { return int(h.In(9000)) }
+func (h *testHost) Payout(who string, amount int64, what string) string {
+	if amount > 500 {
+		return "not enough money"
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.said = append(h.said, fmt.Sprintf("payout %s %d %s", who, amount, what))
+	return ""
+}
+func (h *testHost) Balance() int64                  { return 1234 }
+func (h *testHost) Currency() string                { return "credits" }
+func (h *testHost) Closest() string                 { return "kat#ababab" }
+func (h *testHost) Animals() (int, float64, string) { return 3, 4.5, "critter" }
+func (h *testHost) Lure()                           { h.said = append(h.said, "lure") }
+func (h *testHost) Weather() float64                { return 0.5 }
+func (h *testHost) Scare()                          { h.said = append(h.said, "scare") }
 func (h *testHost) Module(name string) (string, bool) {
 	src, ok := map[string]string{
 		"lib":  "-- module: lib\nlocal M = {loads = (loads or 0) + 1}\nloads = M.loads\nfunction M.double(x) return x * 2 end\nreturn M",

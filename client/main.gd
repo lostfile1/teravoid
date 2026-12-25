@@ -46,6 +46,9 @@ var my_nick := "player"
 var my_tag := ""
 var is_admin := false
 var my_rank := ""  # my rank's prefix, as others see it
+var money_on := false   # this server has an economy
+var money := 0          # what I have
+var money_name := ""    # what the money is called
 var avatars_on := true
 var world_seed := 0
 var plants_on := true
@@ -195,6 +198,7 @@ const LUA_KEYWORDS := ["and", "break", "do", "else", "elseif", "end", "false", "
 const LUA_WORDS := [
 	["print", "print(...)"], ["cls", "cls()"], ["line", "line(x1, y1, x2, y2)"], ["color", "color(r, g, b)"],
 	["rect", "rect(x, y, width, height)"], ["circle", "circle(x, y, radius)"], ["plot", "plot(x, y)"],
+	["charge", "charge(who(), amount, \"what for\")"], ["payout", "payout(who(), amount, \"what for\")"], ["who", "who()"], ["balance", "balance()"], ["currency", "currency()"],
 	["wait", "wait(channel)"], ["event", "event()"], ["port", "port(\"switch\")"], ["wired", "wired()"], ["dump", "dump(value)"],
 	["text", "text(x, y, words, size)"], ["screen", "screen(columns, rows)"], ["key", "key()"], ["keydown", "keydown(name)"],
 	["signal", "signal(channel)"], ["out", "out(channel, value)"], ["ports", "ports()"],
@@ -284,6 +288,17 @@ const LUA_HELP := """[b][color=#5ff2ff]THIS COMPUTER[/color][/b]
   through restarts, 64 per computer
 [color=#5ff2ff]dump(value)[/color]  a table as readable
   text: print(dump(t))
+
+[b][color=#5ff2ff]MONEY[/color][/b]  (shops, tolls, prizes)
+[color=#5ff2ff]who()[/color]  the nearest player, or nil
+[color=#5ff2ff]charge(player, amount, "why")[/color]
+  asks them to pay you; they type
+  /accept or /decline. true if paid
+[color=#5ff2ff]payout(player, amount, "why")[/color]
+  pays them from your money
+[color=#5ff2ff]balance()[/color]  your money
+The money is that of whoever wrote
+the program. Keep shops on your plot.
 
 [b][color=#5ff2ff]LUA 5.1[/color][/b]
 The whole language, with [color=#ffd75f]string table math
@@ -1499,9 +1514,13 @@ func _on_message(type: int, sp: StreamPeerBuffer) -> void:
 			var toast_title := Net.get_str(sp)
 			var toast_text := Net.get_str(sp)
 			toasts.append([toast_kind, toast_title, toast_text])
-			_say("* %s: %s" % [["achievement", "discovered", "notice", "mail"][clampi(toast_kind, 0, 3)], toast_title])
+			_say("* %s: %s" % [["achievement", "discovered", "notice", "mail", "payment"][clampi(toast_kind, 0, 4)], toast_title])
 		Net.WEATHER:
 			weather_target = sp.get_u8() / 255.0
+		Net.MONEY:  # what I have, for the corner of the screen
+			money_on = sp.get_u8() != 0
+			money = sp.get_64()
+			money_name = Net.get_str(sp)
 		Net.BUILD_DATA:  # a shared blueprint, asked for with /bp get
 			var b_name := Net.get_str(sp)
 			var b_author := Net.get_str(sp)
@@ -1752,6 +1771,8 @@ func _process(delta: float) -> void:
 		cx * 64 + floori(pos.x), floori(pos.y), cz * 64 + floori(pos.z), cx, cz, players.size() + 1,
 		Engine.get_frames_per_second(), "   flying" if flying else ("   swimming" if swimming else "")]
 	hud.text += "   " + weather_word()  # the sky is the server's load
+	if money_on:
+		hud.text += "\n%s %s" % [_commas(money), money_name]
 	tool_info.text = info
 	if shown_tool != tool:
 		_show_tool()
@@ -3569,6 +3590,7 @@ func _chat_submitted(text: String) -> void:
 			_say("* computers run Lua: E opens the editor (examples, find, .lua files); a disk piece holds a module for require()")
 			_say("* /tp /fly /tool /piece /size /ch /text /brush /place /remove /use /raise /lower /flatten /smooth")
 			_say("* /clear /regrow /plants /undo /bp /edit /map /avatar (/avatar clips) /demo   sound: /thunder /steps /ambient /nature, /volume")
+			_say("* money: /money shows yours and how to earn it; /pay <name#tag> <amount>; /accept or /decline when a computer asks you to pay")
 			_say("* builds to share: /bp save <name>, /bp share <name>, /bp shared, /bp get <name>, /bp paste <name>   (/bp lists it all)")
 			_say("* this server: /motd, /rules, /key (your key, for the owner setting)")
 			_say("* /mail <name#tag> <message> leaves a letter for someone, online or not; /mail reads yours")
@@ -4125,6 +4147,16 @@ const RAIN_SPAN := 34.0
 const WIND_DIR := Vector3(0.94, 0.0, 0.34)
 
 
+## 1234567 -> "1,234,567"
+static func _commas(n: int) -> String:
+	var digits := str(absi(n))
+	var out := ""
+	while digits.length() > 3:
+		out = "," + digits.right(3) + out
+		digits = digits.left(digits.length() - 3)
+	return ("-" if n < 0 else "") + digits + out
+
+
 func weather_word() -> String:
 	if weather_now < 0.2:
 		return "calm"
@@ -4376,7 +4408,8 @@ func _update_toasts(delta: float) -> void:
 		toast_sounds = [_make_fanfare([523.25, 659.25, 783.99, 1046.5]),  # achievement: a rising chord
 			_make_fanfare([392.0, 587.33, 880.0]),                         # discovery: an open fifth and up
 			_make_fanfare([440.0, 349.23]),                                # notice: two notes down
-			_make_fanfare([659.25, 880.0])]                                # mail: two notes up
+			_make_fanfare([659.25, 880.0]),                                # mail: two notes up
+			_make_fanfare([880.0, 880.0, 1174.66])]                        # a request for money: a till
 	if toast_left > 0.0:
 		toast_left -= delta
 		# ease in, hold, fade out
@@ -4387,11 +4420,11 @@ func _update_toasts(delta: float) -> void:
 	if toasts.is_empty() or not in_world:
 		return
 	var next: Array = toasts.pop_front()
-	var kind: int = clampi(next[0], 0, 3)
-	toast_caption.text = ["A C H I E V E M E N T", "D I S C O V E R E D", "T H E   L O N G   W A Y", "M A I L"][kind]
-	toast_caption.modulate = [Color("ffe94a"), Color("00e5ff"), Color("ff2e97"), Color("4dff88")][kind]
+	var kind: int = clampi(next[0], 0, 4)
+	toast_caption.text = ["A C H I E V E M E N T", "D I S C O V E R E D", "T H E   L O N G   W A Y", "M A I L", "P A Y ?"][kind]
+	toast_caption.modulate = [Color("ffe94a"), Color("00e5ff"), Color("ff2e97"), Color("4dff88"), Color("ffb000")][kind]
 	toast_title.text = next[1]
-	toast_title.modulate = [Color("ffe94a"), Color("00e5ff"), Color("f4f4ff"), Color("4dff88")][kind]
+	toast_title.modulate = [Color("ffe94a"), Color("00e5ff"), Color("f4f4ff"), Color("4dff88"), Color("ffb000")][kind]
 	toast_text.text = next[2]
 	toast_panel.modulate.a = 0.0
 	toast_panel.visible = true

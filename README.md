@@ -387,6 +387,10 @@ from disk pieces instead, see above), processes and the environment (`os.execute
 | `wait(channel)` | sleep until that channel changes; gives its new value. `wait()` waits for anything wired here and gives channel, value. A second number is the longest to wait, in seconds (then `nil`) |
 | `event()` | sleep until something happens and say what: `"signal", channel, value` (something wired changed), `"message", text, from` (what `recv` gives), or `"key", name, who`. `event(seconds)` gives `nil` if nothing did. Nothing is missed between calls |
 | `dump(value)` | a value as readable text, tables with their contents: `print(dump(t))` |
+| `who()` | the name#tag of the nearest player within 32 m, or `nil` |
+| `charge(player, amount, "why")` | ask that player to pay whoever wrote this program; waits for their `/accept` or `/decline`. `true`, or `false` and the reason |
+| `payout(player, amount, "why")` | pay that player from the money of whoever wrote this program. `true`, or `false` and the reason |
+| `balance()`, `currency()` | the program writer's money; what the money is called |
 | `sleep(seconds)`, `time()`, `stop()` | |
 | `say(text)` | speak in chat to players nearby |
 | `players()`, `near()` | players within 48 m; metres to the closest one (-1 if nobody) |
@@ -516,6 +520,72 @@ In the server terminal, or in chat for ranks that may (with a `/` in front):
 
 `<who>` is a player id from `list`, or `name#tag`. It works for people who are
 offline too. Both lists are kept in `data/access.json`.
+
+## Money
+
+Every server has its own money ("credits" unless the owner renames it).
+Your balance is in the corner of the screen; `/money` shows it and how it
+is earned.
+
+**Earning it**
+
+- 100 credits to start with.
+- 10 credits for every 10 minutes of play. Minutes only count while you are
+  moving about, so standing still earns nothing.
+- 25 for each achievement, 50 for each landmark you find.
+- From other players: `/pay name#tag 25 thanks for the help`. This works
+  once you have played 30 minutes on the server, so that throwaway
+  identities cannot be used to feed money to one player.
+
+**Spending it**
+
+- **Land.** A plot costs 10 credits for each chunk it covers: `/claim 1` is
+  3 x 3 chunks, so 90. Half comes back when you `/unclaim` it.
+- **Shared builds.** An author can put a price on a build in the server's
+  library: `/builds price castle 40`. `/builds` shows prices; `/builds buy
+  castle` pays the author and fetches it. You pay once and can fetch it
+  again any time.
+- **Whatever players build.** A computer can ask for money and pay it out,
+  which is all a shop, a toll door or an arcade machine needs:
+
+      local customer = who()                      -- the nearest player
+      if charge(customer, 5, "the toll door") then
+        out(port("door"), 1)
+      end
+
+  The player sees who is asking, how much and what for, and types `/accept`
+  or `/decline`. `payout(player, amount, "why")` pays a player, for prizes
+  or change. `balance()` is your own money. The editor's Examples menu has
+  a toll door and an arcade game.
+
+**Two rules that keep it safe**
+
+- Nothing takes your money without you typing `/accept`.
+- A computer handles the money of **whoever last wrote its program**. If
+  someone rewrites your shop to pay themselves, it is their own money it
+  pays out, and from then on their pocket the takings go to. So build shops
+  on your own plot, where nobody else can edit them.
+
+Other things to know: a computer only deals with players within 32 m; it
+cannot ask the same player again for 20 seconds after a refusal; and it can
+make at most 30 payouts a minute. `/money log` lists your last payments and
+`/money top` the richest players.
+
+**For the server's owner.** Admins (the `money` permission) hand money out
+and take it away: `/money give name#tag 500`, `/money take ...`,
+`/money set ...`; the same without the `/` in the server terminal. Settings,
+in `server.conf`:
+
+    economy = true            # false switches all of it off
+    currency = credits
+    start-money = 100
+    wage = 10                 # per 10 minutes of play
+    reward-achievement = 25
+    reward-landmark = 50
+    plot-price = 10           # per chunk of a plot
+
+Balances are in `data/economy.json`, and every movement of money is written
+to `data/ledger/`, one line each, so anything odd can be traced.
 
 ## Running a server for real
 
@@ -704,6 +774,7 @@ rank the first time it starts.
 - `server/spawn.go`    the spawn point
 - `server/settings.go` server.conf, owner keys, the welcome message and rules
 - `server/builds.go`   the library of shared builds
+- `server/economy.go`  money: accounts, earning, paying, computers that charge
 - `server/luahints.go` plainer Lua error messages
 - `server/deploy/`     start-on-boot service, install script, Dockerfile
 - `server/wildlife.go` birds, fish and critters

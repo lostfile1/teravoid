@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -31,6 +32,7 @@ type buildMeta struct {
 	Author   string            `json:"author"`
 	AuthorFp string            `json:"author_key"`
 	When     int64             `json:"shared"`
+	Price    int64             `json:"price,omitempty"` // what the author asks for it; 0 = free
 	Version  int               `json:"teravoid_blueprint"`
 	Objects  []json.RawMessage `json:"objects,omitempty"`
 	pieces   int
@@ -140,6 +142,9 @@ func (s *server) buildShare(p *player, rawName string, data []byte) string {
 		return fmt.Sprintf("you already share %d builds here; delete one first with /builds delete <name>", mine)
 	}
 	out := buildMeta{Name: name, Author: p.nick + "#" + p.tag, AuthorFp: p.fp, When: time.Now().Unix(), Version: 1, Objects: in.Objects}
+	if old := idx[name]; old != nil {
+		out.Price = old.Price // sharing a new version keeps its price
+	}
 	text, err := json.Marshal(out)
 	if err != nil {
 		return "that build could not be saved"
@@ -161,6 +166,10 @@ func (s *server) buildFetch(p *player, rawName string) {
 		s.tell(p, fmt.Sprintf("there is no shared build called '%s' here (/builds lists them)", rawName))
 		return
 	}
+	if m.Price > 0 && s.ecoReady() && m.AuthorFp != p.fp && !s.bought(name, p.fp) {
+		s.tell(p, fmt.Sprintf("'%s' by %s costs %s (you have %s). To buy it:  /builds buy %s", name, m.Author, s.money(m.Price), s.money(s.acct(p.fp, p.nick).Balance), name))
+		return
+	}
 	data, err := os.ReadFile(s.buildPath(name))
 	if err != nil || len(data) > buildMaxBytes+4096 {
 		s.tell(p, "that build could not be read")
@@ -174,9 +183,82 @@ func (s *server) buildFetch(p *player, rawName string) {
 	p.send(w.done())
 }
 
-// buildsCommand is /builds: the list, or /builds delete <name>.
+// bought: this player has paid for this shared build.
+func (s *server) bought(name, fp string) bool {
+	s.ecoReady()
+	for _, b := range s.eco.Bought[name] {
+		if b == fp {
+			return true
+		}
+	}
+	return false
+}
+
+// buildsCommand is /builds: the list, /builds delete <name>, /builds price <name> <amount>, /builds buy <name>.
 func (s *server) buildsCommand(p *player, f []string) {
 	idx := s.buildIndex()
+	if len(f) >= 3 && f[1] == "price" {
+		name := buildName(f[2])
+		m := idx[name]
+		switch {
+		case !s.ecoReady():
+			s.tell(p, "this server has no economy")
+		case m == nil:
+			s.tell(p, fmt.Sprintf("there is no shared build called '%s'", f[2]))
+		case m.AuthorFp != p.fp:
+			s.tell(p, "only its author, "+m.Author+", can put a price on that build")
+		case len(f) < 4:
+			s.tell(p, "usage: /builds price <name> <amount>   (0 makes it free)")
+		default:
+			price, err := strconv.ParseInt(strings.ReplaceAll(f[3], ",", ""), 10, 64)
+			if err != nil || price < 0 || price > 1_000_000 {
+				s.tell(p, "a price is a whole number from 0 to 1,000,000")
+				return
+			}
+			// the price lives in the build's file, so read it whole, change it, write it back
+			var whole buildMeta
+			data, rerr := os.ReadFile(s.buildPath(name))
+			if rerr != nil || json.Unmarshal(data, &whole) != nil {
+				s.tell(p, "that build could not be read")
+				return
+			}
+			whole.Price = price
+			text, _ := json.Marshal(whole)
+			if os.WriteFile(s.buildPath(name), text, 0o644) != nil {
+				s.tell(p, "the price could not be saved")
+				return
+			}
+			m.Price = price
+			if price == 0 {
+				s.tell(p, "'"+name+"' is now free")
+			} else {
+				s.tell(p, fmt.Sprintf("'%s' now costs %s. Buyers pay once; the money comes to you", name, s.money(price)))
+			}
+		}
+		return
+	}
+	if len(f) >= 3 && f[1] == "buy" {
+		name := buildName(f[2])
+		m := idx[name]
+		switch {
+		case m == nil:
+			s.tell(p, fmt.Sprintf("there is no shared build called '%s' (/builds lists them)", f[2]))
+		case m.Price == 0 || !s.ecoReady() || m.AuthorFp == p.fp || s.bought(name, p.fp):
+			s.buildFetch(p, name) // free, yours, or already paid for
+		default:
+			s.acct(m.AuthorFp, "")
+			if problem := s.transfer(p.fp, m.AuthorFp, m.Price, "the build '"+name+"'"); problem != "" {
+				s.tell(p, problem)
+				return
+			}
+			s.eco.Bought[name] = append(s.eco.Bought[name], p.fp)
+			s.eco.dirty = true
+			s.note(m.AuthorFp, fmt.Sprintf("%s#%s bought your build '%s' for %s", p.nick, p.tag, name, s.money(m.Price)))
+			s.tell(p, fmt.Sprintf("bought '%s' for %s. It is yours to fetch again any time", name, s.money(m.Price)))
+			s.buildFetch(p, name)
+		}
+		return
+	}
 	if len(f) >= 3 && (f[1] == "delete" || f[1] == "remove") {
 		name := buildName(f[2])
 		m := idx[name]
@@ -188,6 +270,10 @@ func (s *server) buildsCommand(p *player, f []string) {
 		default:
 			os.Remove(s.buildPath(name))
 			delete(idx, name)
+			if s.ecoReady() && len(s.eco.Bought[name]) > 0 {
+				delete(s.eco.Bought, name)
+				s.eco.dirty = true
+			}
 			s.tell(p, "deleted the shared build '"+name+"'")
 		}
 		return
@@ -207,7 +293,16 @@ func (s *server) buildsCommand(p *player, f []string) {
 			s.tell(p, fmt.Sprintf("  ...and %d more", len(list)-i))
 			break
 		}
-		s.tell(p, fmt.Sprintf("  %s   %d pieces, by %s, %s", m.Name, m.pieces, m.Author, ago(time.Unix(m.When, 0))))
+		price := ""
+		if m.Price > 0 && s.ecoReady() {
+			price = ", " + s.money(m.Price)
+			if m.AuthorFp == p.fp {
+				price += " (yours)"
+			} else if s.bought(m.Name, p.fp) {
+				price += " (bought)"
+			}
+		}
+		s.tell(p, fmt.Sprintf("  %s   %d pieces, by %s, %s%s", m.Name, m.pieces, m.Author, ago(time.Unix(m.When, 0)), price))
 	}
 }
 

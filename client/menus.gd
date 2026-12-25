@@ -8,7 +8,7 @@ signal leave_requested
 signal quit_requested
 signal setting_changed(key: String, value: Variant)
 
-const PROTO_VERSION := 17
+const PROTO_VERSION := 18
 const PING := 0x12
 const PONG := 0x92
 const DIR_LIST := 0x15
