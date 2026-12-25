@@ -564,6 +564,31 @@ is earned.
   or change. `balance()` is your own money. The editor's Examples menu has
   a toll door and an arcade game.
 
+**The job board.** Players post paid work for each other:
+
+    /job post 200 build a bridge over this river
+
+posts a job at the spot where you stand, and tells everyone online. The 200
+credits leave your pocket at once and are held by the board, so whoever
+takes the job knows the money is there.
+
+| | |
+|---|---|
+| `/jobs` | the open jobs, newest first; `/jobs mine` for the ones you posted or took |
+| `/job 7` | one job in full |
+| `/job take 7` | take it (up to 3 at a time); `/job go 7` teleports you to it |
+| `/job done 7` | worker: report it finished. `/job drop 7` gives it up, and it is open again |
+| `/job pay 7` | poster: approve the work; the reward goes to the worker |
+| `/job reject 7 the railing is missing` | poster: send it back to be fixed |
+| `/job cancel 7` | poster: take the job down and get the reward back |
+
+So that nobody is cheated: once a worker has reported a job finished, the
+poster can no longer cancel it, only approve it or send it back; and if the
+poster says nothing for three days, the worker is paid anyway. A job nobody
+takes in two weeks is withdrawn and refunded. An admin (the `money`
+permission) can settle a disagreement with `/job pay` or `/job cancel`, and
+`/inspect` shows who built what. A player can have 5 jobs posted.
+
 **Two rules that keep it safe**
 
 - Nothing takes your money without you typing `/accept`.
@@ -781,6 +806,7 @@ rank the first time it starts.
 - `server/settings.go` server.conf, owner keys, the welcome message and rules
 - `server/builds.go`   the library of shared builds
 - `server/economy.go`  money: accounts, earning, paying, computers that charge
+- `server/jobs.go`     the job board
 - `server/luahints.go` plainer Lua error messages
 - `server/deploy/`     start-on-boot service, install script, Dockerfile
 - `server/wildlife.go` birds, fish and critters

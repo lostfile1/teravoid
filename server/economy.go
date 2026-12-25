@@ -138,9 +138,12 @@ func (s *server) acct(fp, name string) *account {
 	a := s.eco.Accounts[fp]
 	if a == nil {
 		a = &account{Name: name, Balance: s.eco.start}
+		if strings.HasPrefix(fp, "@") { // not a player: a place money waits, like the job board
+			a.Balance = 0
+		}
 		s.eco.Accounts[fp] = a
 		s.eco.dirty = true
-		if s.eco.start > 0 {
+		if a.Balance > 0 {
 			s.ledger(ecoBank, fp, s.eco.start, "starting money")
 		}
 	}
@@ -179,6 +182,9 @@ func (s *server) ledger(from, to string, amount int64, why string) {
 func (s *server) label(fp string) string {
 	if fp == ecoBank {
 		return "the bank"
+	}
+	if fp == jobEscrow {
+		return "the job board"
 	}
 	if a := s.eco.Accounts[fp]; a != nil && a.Name != "" {
 		return a.Name + "#" + fp[:6]
@@ -320,6 +326,7 @@ func (s *server) ecoMinute() {
 			s.transfer(ecoBank, p.fp, s.eco.wage, "for playing")
 		}
 	}
+	s.jobsTick()
 	now := time.Now()
 	for id, a := range s.eco.asks { // requests nobody answered
 		if a.state == 0 && now.After(a.expires) {
@@ -451,8 +458,10 @@ func (s *server) moneyCommand(p *player, f []string, text string) {
 		var rows []row
 		var total int64
 		for fp, a := range s.eco.Accounts {
-			rows = append(rows, row{s.label(fp), a.Balance})
 			total += a.Balance
+			if !strings.HasPrefix(fp, "@") { // the job board holds money but is not a player
+				rows = append(rows, row{s.label(fp), a.Balance})
+			}
 		}
 		sort.Slice(rows, func(i, j int) bool {
 			return rows[i].n > rows[j].n || (rows[i].n == rows[j].n && rows[i].name < rows[j].name)

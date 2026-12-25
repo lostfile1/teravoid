@@ -97,6 +97,7 @@ type player struct {
 	spireTold   bool
 	lastMail    time.Time
 	lastPay     time.Time
+	lastJob     time.Time
 	ecoCx       int64 // where they were a minute ago: moving about is what earns the wage
 	ecoCz       int64
 	ecoX        float32
@@ -156,6 +157,7 @@ type server struct {
 	jr        journal
 	builds    map[string]*buildMeta
 	eco       economy
+	jobs      jobBook
 	owners    []string
 	motd      string
 	id        *identity

@@ -3590,6 +3590,7 @@ func _chat_submitted(text: String) -> void:
 			_say("* computers run Lua: E opens the editor (examples, find, .lua files); a disk piece holds a module for require()")
 			_say("* /tp /fly /tool /piece /size /ch /text /brush /place /remove /use /raise /lower /flatten /smooth")
 			_say("* /clear /regrow /plants /undo /bp /edit /map /avatar (/avatar clips) /demo   sound: /thunder /steps /ambient /nature, /volume")
+			_say("* jobs: /jobs lists paid work other players have posted; /job post <reward> <what you want done> posts your own; /job explains the rest")
 			_say("* money: /money shows yours and how to earn it; /pay <name#tag> <amount>; /accept or /decline when a computer asks you to pay")
 			_say("* builds to share: /bp save <name>, /bp share <name>, /bp shared, /bp get <name>, /bp paste <name>   (/bp lists it all)")
 			_say("* this server: /motd, /rules, /key (your key, for the owner setting)")

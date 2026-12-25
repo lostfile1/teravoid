@@ -887,6 +887,9 @@ func (s *server) command(p *player, text string) {
 	case "/money", "/pay", "/accept", "/decline":
 		s.moneyCommand(p, f, text)
 		return
+	case "/jobs", "/job":
+		s.jobCommand(p, f, text)
+		return
 	case "/motd", "/rules":
 		s.noticeCommand(p, f, text)
 		return
@@ -1143,6 +1146,7 @@ func (s *server) command(p *player, text string) {
 		s.tell(p, "exploring: /achievements, /landmarks, /journey      letters: /mail, /mail <name#tag> <message>")
 		s.tell(p, "ranks: /rank shows yours and the others, /perms what a rank can be allowed")
 		if s.ecoReady() {
+			s.tell(p, "jobs: /jobs lists paid work; /job post <reward> <what you want done> posts some; /job shows the rest")
 			s.tell(p, "money: /money (yours, and how it is earned), /pay <name#tag> <amount>, /money log, /money top, /builds buy <name>")
 		}
 		s.tell(p, "this server: /motd, /rules, /key      shared builds: /builds, /bp share <name>, /bp get <name>")
