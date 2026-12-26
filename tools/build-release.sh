@@ -19,6 +19,9 @@ mkdir -p "$DIST" "$BUILD/linux" "$BUILD/windows"
 
 echo "== the game"
 cd "$ROOT/client"
+# the version shown by the game and written into the Windows file is the one being built
+sed -i -E "s|^config/version=.*|config/version=\"$VERSION\"|" project.godot
+sed -i -E "s|^(application/(file\|product)_version)=.*|\\1=\"$VERSION.0\"|" export_presets.cfg
 "$GODOT" --headless --path . --import >/dev/null 2>&1 || true
 "$GODOT" --headless --path . --export-release "Linux" >/dev/null 2>&1
 "$GODOT" --headless --path . --export-release "Windows" >/dev/null 2>&1
