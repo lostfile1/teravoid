@@ -7,6 +7,20 @@
 Vectrex-style vector world: glowing lines on black, smooth terrain, Go server,
 Godot client.
 
+- **A world too big to run out of**, as exact at the far edge as at spawn.
+- **Build and wire**: 40 pieces, doors and lifts that move, switches, logic
+  gates, and wires laid along the ground.
+- **Computers you program in Lua**, with screens, keyboards, sound, and
+  radios that let them broadcast to each other across the world.
+- **Money made by the players**: tills and computer-run shops, land plots,
+  shared builds with a price, and a job board for paid work.
+- **Your own server in one file**: encrypted, with ranks, rollback of
+  griefing, and nobody above you. Players are known by their keys.
+- **Your own look**: GLB, VRM or ASCII-art avatars.
+
+New in this version: the **till** (a shop counter that needs no program)
+and the **radio**. Both are described below, under Money and Lua.
+
 ## Download
 
 Ready-made builds are on the [releases page](https://github.com/lostfile1/teravoid/releases/latest). Nothing to install first.
