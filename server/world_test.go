@@ -22,6 +22,7 @@ func newTestServer(t *testing.T) (*server, *player) {
 		gates: map[string]gateLoc{}, logic: map[objKey]*logicGate{}, running: map[objKey]bool{},
 		names: map[string]Machine{}, displays: map[objKey]string{}, sensors: map[objKey]sensor{}, cameras: map[objKey]*camera{},
 		speakers: map[string]objKey{}, modData: map[string]map[string]string{},
+		tillOn: map[objKey]tillRun{}, radios: map[string]map[objKey]bool{}, radioAt: map[objKey]string{}, radioSpoke: map[objKey]time.Time{},
 		acc:  accessList{Bans: map[string]banEntry{}, Allowed: map[string]string{}},
 		wild: map[[2]int64]*wildChunk{}, wildH: map[[2]int64]wildHeights{}, lures: map[objKey]*lure{}, wildOn: true,
 	}

@@ -94,8 +94,8 @@ check there are no Far Lands.
 
 ## Wires
 
-Switches, lamps, timers, doors, lifts, pistons, pressure plates and tripwires
-each sit on a numbered **channel**; pieces on the same channel act together,
+Switches, lamps, timers, doors, lifts, pistons, pressure plates, tripwires
+and tills each sit on a numbered **channel**; pieces on the same channel act together,
 and a glowing wire is laid between them along the ground and across floors,
 like a trace on a circuit board (brighter while the channel is on).
 
@@ -338,6 +338,30 @@ Programs can be up to 16 KB.
   files, so you can write in your own editor and share programs. Dropping a
   `.lua` file on the window while the editor is open loads it too.
 
+### Radios
+
+`send()` reaches one computer whose name you know, anywhere in the world. A
+**radio** is for telling many at once without knowing who is listening.
+Place a radio within 16 m of a computer, press E on it and write a
+frequency: any word or number, like `market`. Then
+
+    radio("wood for sale, 5 each")
+
+broadcasts on it. Every running computer within 16 m of *any* radio tuned
+to `market`, however far away, gets the text from `recv()` or `event()`,
+with `radio:market` as the sender:
+
+    local text, from = recv(5)
+    if from == "radio:market" then print(text) end
+
+Players standing within 24 m of such a radio hear it in chat too, at most
+one line a second per radio. With several radios nearby, `radio(text,
+"frequency")` picks one and `radios()` lists them. A computer can broadcast
+once a second, 200 characters at a time, and a frequency holds 64 radios on
+a server. Anyone can place a radio and listen, so a frequency is public:
+do not broadcast what should stay private. The Examples menu has a price
+board built on this.
+
 ### Modules on disks
 
 `require` works, without giving programs the server's files: place a **disk**
@@ -406,6 +430,8 @@ from disk pieces instead, see above), processes and the environment (`os.execute
 | `waiting()` | how many messages are queued |
 | `store(key, value)`, `fetch(key)` | 64 values per computer that survive restarts |
 | `beep(hertz, seconds)`, `tune(speaker, notes)` | sound |
+| `radio(text)`, `radio(text, frequency)` | broadcast to every computer near a radio on that frequency (see Radios); `true`, or `false` and why not |
+| `radios()` | the frequencies of the radios within 16 m, nearest first |
 | `creatures()` | how many animals are within 24 m |
 | `creature()` | distance to the nearest animal and what it is (`"bird"`, `"fish"` or `"critter"`), or `nil` |
 | `weather()` | the server's load as weather: a number from 0 (calm) to 1 (tempest), and the word for it |
@@ -563,6 +589,26 @@ is earned.
   or `/decline`. `payout(player, amount, "why")` pays a player, for prizes
   or change. `balance()` is your own money. The editor's Examples menu has
   a toll door and an arcade game.
+
+**Tills: a shop without a program.** Place a **till** (Q to pick pieces),
+press E on it and write up to three lines:
+
+    25
+    Open the vault
+    5
+
+The price, what it is for, and how many seconds its wire stays on (3 if you
+leave that out). Then join it with the wire tool to a door, a lamp, a lift,
+or anything else on a wire. A buyer presses E on the till, is told the price
+and who gets it, and presses E again (or types `/accept`) to pay; the money
+goes to you and the wire switches on for those seconds. Nothing is taken on
+the first press, and a second press within a second of the first is taken
+for a slip. A till that is not wired takes no money, and if the price was
+changed between the two presses nothing is paid. Press E on your own till
+to try it without money moving; `/edit` while looking at it changes the
+price. A computer wired to a till sees it as a signal, so `wait()` can count
+sales or do more than switch a wire. As with computers, the money goes to
+whoever last set the price, so keep your tills on your own plot.
 
 **The job board.** Players post paid work for each other:
 
@@ -807,6 +853,7 @@ rank the first time it starts.
 - `server/builds.go`   the library of shared builds
 - `server/economy.go`  money: accounts, earning, paying, computers that charge
 - `server/jobs.go`     the job board
+- `server/shop.go`     tills (pay to switch a wire) and radios (computers broadcasting)
 - `server/luahints.go` plainer Lua error messages
 - `server/deploy/`     start-on-boot service, install script, Dockerfile
 - `server/wildlife.go` birds, fish and critters

@@ -290,6 +290,28 @@ while true do
   sleep(1)
 end
 """],
+	["Radio: a price board heard far away", """-- Place a radio within 16 m of this computer, press E on it and write a
+-- frequency, like: market
+-- Do the same at another computer anywhere in the world, with the same
+-- frequency. Run this on both: each one shows what the others say.
+-- Anyone standing by a radio hears it in chat too.
+local me = "stall " .. math.random(100, 999)
+local price = math.random(5, 50)
+cls()
+print(me, "sells wood at", price)
+local said = 0
+while true do
+  if time() - said > 10 then           -- say our price every ten seconds
+    local ok, why = radio(me .. ": wood " .. price)
+    if not ok then print(why) end
+    said = time()
+  end
+  local text, from = recv(1)           -- wait up to a second for news
+  if text then
+    print(from, text)
+  end
+end
+"""],
 	["Coroutines: two jobs taking turns", """-- two jobs that take turns, each a coroutine
 local function job(label, pause)
   return coroutine.wrap(function()

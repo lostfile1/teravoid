@@ -29,7 +29,9 @@ const OR := 25       # logic gate: on while any input is on
 const NOT := 26      # logic gate: on while its input is off
 const DELAY := 27    # logic gate: follows its input <text> seconds later
 const DISK := 28     # text = a Lua module computers nearby can require()
-const KIND_MAX := 28  # keep in step with the server
+const TILL := 29     # shop counter: text = price / what for / seconds; E pays, its channel switches on
+const RADIO := 30    # text = a frequency; computers within 16 m broadcast and listen on it
+const KIND_MAX := 30  # keep in step with the server
 
 const PALETTE: Array[Color] = [
 	Color("00e5ff"), Color("ff2e97"), Color("ffe94a"), Color("4dff88"),
@@ -69,6 +71,8 @@ const PIECES := [
 	["not gate", NOT, Vector3(1, 0.5, 1)],
 	["delay", DELAY, Vector3(1, 0.5, 1)],
 	["disk", DISK, Vector3(1, 0.5, 1)],
+	["till", TILL, Vector3(1, 1.5, 1)],
+	["radio", RADIO, Vector3(1, 1, 0.5)],
 	# plants you can plant yourself (walk-through, like the wild ones)
 	["palm", PLANT, Vector3(1, 3, 1), 0],
 	["pine", PLANT, Vector3(1, 3, 1), 1],
@@ -121,7 +125,7 @@ static func is_logic(kind: int) -> bool:
 
 ## Pieces that sit on a logic channel, so a wire can be run to them.
 static func uses_channel(kind: int) -> bool:
-	return kind in [SWITCH, LAMP, TIMER, DOOR, SLIDER, LIFT, PISTON, PLATE, TRIPWIRE]
+	return kind in [SWITCH, LAMP, TIMER, DOOR, SLIDER, LIFT, PISTON, PLATE, TRIPWIRE, TILL]
 
 
 ## Where a wire meets a piece, in its chunk's axes: the middle of its base.
@@ -270,6 +274,24 @@ static func add_shape(o: Dictionary, lit: bool, verts: PackedVector3Array, cols:
 			extra = [[-a * 0.5, o.sy, -b], [-a * 0.5, o.sy, -b * 0.4], [-a * 0.5, o.sy, -b * 0.4], [a * 0.5, o.sy, -b * 0.4],
 				[a * 0.5, o.sy, -b * 0.4], [a * 0.5, o.sy, -b], [-a * 0.7, o.sy, b], [-a * 0.7, o.sy, b * 0.1],
 				[-a * 0.7, o.sy, b * 0.1], [a * 0.7, o.sy, b * 0.1], [a * 0.7, o.sy, b * 0.1], [a * 0.7, o.sy, b]]
+		TILL:  # a coin on the front, and a slot on top that glows while it is on
+			var r := minf(hx, o.sy * 0.5) * 0.55
+			var cy: float = o.sy * 0.55
+			for k in 8:
+				var a0 := TAU * k / 8.0
+				var a1 := TAU * (k + 1) / 8.0
+				extra.append_array([[cos(a0) * r, cy + sin(a0) * r, -hz], [cos(a1) * r, cy + sin(a1) * r, -hz]])
+			extra.append_array([[0, cy - r * 0.55, -hz], [0, cy + r * 0.55, -hz]])
+			extra.append_array([[-hx * 0.5, o.sy, 0], [hx * 0.5, o.sy, 0]])
+			if lit:
+				extra.append_array([[-hx * 0.5, o.sy, -hz * 0.3], [hx * 0.5, o.sy, -hz * 0.3], [-hx * 0.5, o.sy, hz * 0.3], [hx * 0.5, o.sy, hz * 0.3]])
+		RADIO:  # an aerial, and waves coming off it
+			var top: float = o.sy + 1.2
+			extra = [[hx * 0.6, o.sy, 0], [hx * 0.6, top, 0]]
+			for k: float in [0.25, 0.45]:
+				extra.append_array([[hx * 0.6 - k, top - k, 0], [hx * 0.6 - k * 1.5, top, 0], [hx * 0.6 - k * 1.5, top, 0], [hx * 0.6 - k, top + k, 0]])
+			extra.append_array([[-hx * 0.7, o.sy * 0.3, -hz], [hx * 0.7, o.sy * 0.3, -hz], [-hx * 0.7, o.sy * 0.5, -hz], [hx * 0.7, o.sy * 0.5, -hz],
+				[-hx * 0.7, o.sy * 0.7, -hz], [hx * 0.7, o.sy * 0.7, -hz]])
 		COMPUTER, DISPLAY:
 			var m := 0.15
 			extra = [[-hx + m, o.sy - m, -hz], [hx - m, o.sy - m, -hz], [hx - m, o.sy - m, -hz], [hx - m, m * 2, -hz],
@@ -441,3 +463,27 @@ static func ray_box(origin: Vector3, dir: Vector3, box: AABB) -> Array:
 	if normal == Vector3.ZERO:
 		return []  # started inside the box
 	return [tmin, normal]
+
+
+## A till's text: price, what the money is for, seconds its wire stays on.
+static func till_spec(text: String) -> Dictionary:
+	var lines := text.split("\n")
+	var first := lines[0].strip_edges().replace(",", "") if lines.size() > 0 else ""
+	var price := int(first) if first.is_valid_int() and int(first) > 0 else 0
+	var secs := 3.0
+	if lines.size() > 2 and lines[2].strip_edges().is_valid_float():
+		secs = clampf(float(lines[2].strip_edges()), 0.5, 600.0)
+	return {"price": price, "label": lines[1].strip_edges() if lines.size() > 1 else "", "seconds": secs}
+
+
+## The frequency a radio's text tunes it to (the server reads it the same way).
+static func radio_freq(text: String) -> String:
+	var out := ""
+	for ch in text.split("\n")[0].strip_edges().to_lower():
+		if (ch >= "a" and ch <= "z") or (ch >= "0" and ch <= "9") or ch == "." or ch == "-" or ch == "_":
+			out += ch
+		elif ch == " ":
+			out += "-"
+		if out.length() >= 24:
+			break
+	return out

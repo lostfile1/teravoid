@@ -38,8 +38,16 @@ func (h *testHost) Store(k, v string) bool            { h.said = append(h.said, 
 func (h *testHost) Load(k string) string              { return "L" + k }
 func (h *testHost) Beep(f, sec float64)               { h.set(999, f+sec) }
 func (h *testHost) Tune(sp, notes string)             { h.said = append(h.said, "tune:"+sp+"="+notes) }
-func (h *testHost) Ports() []uint16                   { return []uint16{1000, 7} }
-func (h *testHost) Wired() []WiredPort                { return []WiredPort{{1000, "switch"}, {7, "lamp"}} }
+func (h *testHost) Radios() []string                  { return []string{"market", "42"} }
+func (h *testHost) Radio(freq, msg string) string {
+	if freq == "nowhere" {
+		return "no radio here is tuned to nowhere"
+	}
+	h.said = append(h.said, "radio:"+freq+"="+msg)
+	return ""
+}
+func (h *testHost) Ports() []uint16    { return []uint16{1000, 7} }
+func (h *testHost) Wired() []WiredPort { return []WiredPort{{1000, "switch"}, {7, "lamp"}} }
 
 // money, as a test double: charges are answered by channel 9000 (1 pays, 2 refuses)
 func (h *testHost) Charge(who string, amount int64, what string) (uint32, string) {

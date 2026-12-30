@@ -61,6 +61,8 @@ type ask struct {
 	expires  time.Time
 	state    int // 0 waiting, 1 paid, 2 refused or timed out
 	selfTest bool
+	till     *objKey   // asked by a till, not a computer: paying switches its wire on
+	made     time.Time // when a till asked
 }
 
 type economy struct {
@@ -376,19 +378,7 @@ func (s *server) moneyCommand(p *player, f []string, text string) {
 			s.tell(p, "refused. Nothing was paid")
 			return
 		}
-		if a.selfTest {
-			s.closeAsk(a, 1)
-			s.tell(p, "accepted. It is your own computer, so no money moved")
-			return
-		}
-		if problem := s.transfer(p.fp, a.payee, a.amount, a.what); problem != "" {
-			s.closeAsk(a, 2)
-			s.tell(p, problem)
-			return
-		}
-		s.closeAsk(a, 1)
-		s.tell(p, fmt.Sprintf("paid %s to %s. You have %s", s.money(a.amount), s.label(a.payee), s.money(me.Balance)))
-		s.note(a.payee, fmt.Sprintf("+%s from %s at your computer %s: %s", s.money(a.amount), p.nick+"#"+p.tag, a.from, a.what))
+		s.acceptAsk(p, a)
 		return
 	case "/pay":
 		if len(f) < 3 {
@@ -533,6 +523,40 @@ func coder(o *Object) string {
 		return o.Coder
 	}
 	return o.Owner
+}
+
+// acceptAsk is the player saying yes to a request for money.
+func (s *server) acceptAsk(p *player, a *ask) {
+	if a.selfTest {
+		s.closeAsk(a, 1)
+		s.tell(p, "accepted. It is your own computer, so no money moved")
+		return
+	}
+	thing := "computer " + a.from
+	if a.till != nil {
+		thing = "till"
+		if !s.tillStill(a) { // moved, unwired, repriced or handed over since it asked
+			a.state = 2
+			delete(s.eco.asking, a.player)
+			s.tell(p, "that till has changed since it asked. Nothing was paid; press E on it again")
+			return
+		}
+	}
+	why := a.what
+	if a.till != nil { // so the ledger says where the money changed hands
+		why = strings.TrimSpace("at a till: " + a.what)
+	}
+	if problem := s.transfer(p.fp, a.payee, a.amount, why); problem != "" {
+		s.closeAsk(a, 2)
+		s.tell(p, problem)
+		return
+	}
+	s.closeAsk(a, 1)
+	s.tell(p, fmt.Sprintf("paid %s to %s. You have %s", s.money(a.amount), s.label(a.payee), s.money(s.acct(p.fp, p.nick).Balance)))
+	s.note(a.payee, strings.TrimSuffix(fmt.Sprintf("+%s from %s at your %s: %s", s.money(a.amount), p.nick+"#"+p.tag, thing, a.what), ": "))
+	if a.till != nil {
+		s.tillFire(*a.till)
+	}
 }
 
 // closeAsk settles a request for money.

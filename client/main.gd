@@ -205,7 +205,7 @@ const LUA_WORDS := [
 	["sleep", "sleep(seconds)"], ["time", "time()"], ["stop", "stop()"], ["say", "say(text)"],
 	["players", "players()"], ["near", "near()"], ["name", "name(text)"], ["send", "send(name, text)"],
 	["recv", "recv(seconds)"], ["waiting", "waiting()"], ["store", "store(key, value)"], ["fetch", "fetch(key)"],
-	["beep", "beep(hertz, seconds)"], ["tune", "tune(speaker, notes)"],
+	["beep", "beep(hertz, seconds)"], ["tune", "tune(speaker, notes)"], ["radio", "radio(text, frequency)"], ["radios", "radios()"],
 	["creatures", "creatures()"], ["creature", "creature()"], ["lure", "lure()"], ["scare", "scare()"], ["weather", "weather()"],
 	["pairs", "pairs(t)"], ["ipairs", "ipairs(t)"], ["tostring", "tostring(v)"], ["tonumber", "tonumber(v)"],
 	["type", "type(v)"], ["pcall", "pcall(f, ...)"], ["error", "error(message)"], ["assert", "assert(v, message)"],
@@ -261,6 +261,15 @@ const LUA_HELP := """[b][color=#5ff2ff]THIS COMPUTER[/color][/b]
   "message", text, from
   "key", name, who
 [color=#5ff2ff]event(seconds)[/color]  nil if nothing did
+
+[b][color=#5ff2ff]RADIO[/color][/b]
+needs a radio piece within 16 m
+[color=#5ff2ff]radio(text)[/color]  broadcast on the nearest
+  radio's frequency; everyone listening
+  gets it from recv() or event(),
+  sent by "radio:frequency"
+[color=#5ff2ff]radio(text, frequency)[/color]
+[color=#5ff2ff]radios()[/color]  frequencies in reach
 
 [b][color=#5ff2ff]PLAYERS AND SOUND[/color][/b]
 [color=#5ff2ff]say(text)[/color]  speak in chat nearby
@@ -1686,6 +1695,8 @@ const USE_HINTS := {
 	Objects.SPEAKER: "E  name this speaker",
 	Objects.DELAY: "E  set the delay in seconds",
 	Objects.DISK: "E  write the Lua module on this disk",
+	Objects.TILL: "E  set this till's price",
+	Objects.RADIO: "E  tune this radio",
 }
 
 
@@ -1787,6 +1798,17 @@ func _process(delta: float) -> void:
 				hint = "E  flip the switch      (not wired to anything yet: wire tool, 8)"
 			elif aim.obj.kind == Objects.DISK and _disk_name(aim.obj.text) != "":
 				hint = "E  edit the module '%s' on this disk" % _disk_name(aim.obj.text)
+			elif aim.obj.kind == Objects.TILL and String(aim.obj.text).strip_edges() != "":
+				var spec := Objects.till_spec(aim.obj.text)
+				if spec.price <= 0:
+					hint = "this till's price is not a number      (/edit to fix it)"
+				elif int(aim.obj.ch) == 0:
+					hint = "this till is not wired to anything yet: wire tool, 8      (/edit changes its price)"
+				else:
+					hint = "E  pay %s %s%s      (/edit changes it)" % [_commas(spec.price), money_name if money_name != "" else "credits",
+						(": " + spec.label) if spec.label != "" else ""]
+			elif aim.obj.kind == Objects.RADIO and Objects.radio_freq(aim.obj.text) != "":
+				hint = "E  retune this radio      (now on %s)" % Objects.radio_freq(aim.obj.text)
 	aim_hint.text = hint
 	if cross.hot != (hint != ""):
 		cross.hot = hint != ""
@@ -2626,7 +2648,12 @@ func _use() -> void:
 	match int(o.kind):
 		Objects.SWITCH, Objects.DOOR, Objects.SLIDER:  # doors and sliders open and close by hand too
 			_send_obj_msg(Net.USE, aim.chunk, o.id)
-		Objects.COMPUTER, Objects.GATE, Objects.TIMER, Objects.DISPLAY, Objects.SIGN, Objects.LIFT, Objects.PISTON, Objects.CAMERA, Objects.SPEAKER, Objects.DELAY, Objects.DISK:
+		Objects.TILL:  # a blank till is set up; one with a price is paid at (/edit changes it)
+			if String(o.text).strip_edges() == "":
+				_open_editor(aim.chunk, o)
+			else:
+				_send_obj_msg(Net.USE, aim.chunk, o.id)
+		Objects.COMPUTER, Objects.GATE, Objects.TIMER, Objects.DISPLAY, Objects.SIGN, Objects.LIFT, Objects.PISTON, Objects.CAMERA, Objects.SPEAKER, Objects.DELAY, Objects.DISK, Objects.RADIO:
 			_open_editor(aim.chunk, o)
 		Objects.SEAT:
 			var top := Objects.bounds(o)
@@ -2740,6 +2767,10 @@ func _open_editor(c: Dictionary, o: Dictionary) -> void:
 			ed_title.text = "Speaker  -  give it a name; a program plays on it with:  tune(\"name\", \"C4 E4 G4:2\")"
 		Objects.DELAY:
 			ed_title.text = "Delay  -  how many seconds its result lags behind its input (0.05 to 3600)"
+		Objects.TILL:
+			ed_title.text = "Till  -  line 1: the price.   line 2: what it is for.   line 3: seconds its wire stays on (3 if left out)"
+		Objects.RADIO:
+			ed_title.text = "Radio  -  write a frequency (any word or number). Computers within 16 m send on it with radio(\"text\")"
 		Objects.DISK:
 			ed_title.text = "Disk  -  a Lua module. The first line names it; computers within 16 m load it with require(\"name\")"
 	ed_text.text = o.text
@@ -2754,6 +2785,10 @@ func _open_editor(c: Dictionary, o: Dictionary) -> void:
 		ed_text.placeholder_text = "-- Lua. For example:\nlocal n = 0\nwhile true do\n  n = n + 1\n  cls()\n  print(\"hello\", n)\n  sleep(1)\nend\n\n-- or pick one from Examples below"
 	elif o.kind == Objects.DISK:
 		ed_text.placeholder_text = LuaExamples.DISK_TEMPLATE
+	elif o.kind == Objects.TILL:
+		ed_text.placeholder_text = "25\nOpen the vault\n5"
+	elif o.kind == Objects.RADIO:
+		ed_text.placeholder_text = "market"
 	editor.visible = true
 	_refresh_screen("%d,%d,%d" % [c.cx, c.cz, o.id])
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
@@ -3544,10 +3579,10 @@ func _chat_submitted(text: String) -> void:
 			_bp_command(a)
 		"/edit":  # open the settings of whatever you are looking at
 			aim = _raycast()
-			if aim.get("obj") != null and aim.obj.kind in [Objects.COMPUTER, Objects.DISK, Objects.DELAY, Objects.GATE, Objects.TIMER, Objects.DISPLAY, Objects.TERMINAL, Objects.SIGN, Objects.LIFT, Objects.PISTON, Objects.CAMERA, Objects.SPEAKER]:
+			if aim.get("obj") != null and aim.obj.kind in [Objects.COMPUTER, Objects.DISK, Objects.DELAY, Objects.GATE, Objects.TIMER, Objects.DISPLAY, Objects.TERMINAL, Objects.SIGN, Objects.LIFT, Objects.PISTON, Objects.CAMERA, Objects.SPEAKER, Objects.TILL, Objects.RADIO]:
 				_open_editor(aim.chunk, aim.obj)
 			else:
-				_say("* look at a computer, display, terminal, gate or timer first")
+				_say("* look at a computer, display, terminal, gate, timer, till or radio first")
 		"/type":  # same as pressing E on a terminal and typing
 			aim = _raycast()
 			if aim.get("obj") != null and aim.obj.kind in [Objects.COMPUTER, Objects.TERMINAL]:
@@ -3590,6 +3625,7 @@ func _chat_submitted(text: String) -> void:
 			_say("* computers run Lua: E opens the editor (examples, find, .lua files); a disk piece holds a module for require()")
 			_say("* /tp /fly /tool /piece /size /ch /text /brush /place /remove /use /raise /lower /flatten /smooth")
 			_say("* /clear /regrow /plants /undo /bp /edit /map /avatar (/avatar clips) /demo   sound: /thunder /steps /ambient /nature, /volume")
+			_say("* shops without code: a till piece takes a price and switches its wire on when paid; a radio piece lets computers broadcast to each other")
 			_say("* jobs: /jobs lists paid work other players have posted; /job post <reward> <what you want done> posts your own; /job explains the rest")
 			_say("* money: /money shows yours and how to earn it; /pay <name#tag> <amount>; /accept or /decline when a computer asks you to pay")
 			_say("* builds to share: /bp save <name>, /bp share <name>, /bp shared, /bp get <name>, /bp paste <name>   (/bp lists it all)")
@@ -5488,7 +5524,7 @@ func _refresh_objects() -> void:
 				c.movers.add_child(mi)
 				c.mover_list.append([o, mi])
 				continue
-			if o.kind != Objects.COMPUTER and o.kind != Objects.GATE and o.kind != Objects.DISPLAY and o.kind != Objects.SIGN and o.kind != Objects.DISK:
+			if o.kind != Objects.COMPUTER and o.kind != Objects.GATE and o.kind != Objects.DISPLAY and o.kind != Objects.SIGN and o.kind != Objects.DISK and o.kind != Objects.TILL and o.kind != Objects.RADIO:
 				continue
 			if c.labels == null:
 				c.labels = Node3D.new()
@@ -5524,6 +5560,18 @@ func _refresh_objects() -> void:
 				l.pixel_size = minf(o.sx * 0.9 / (longest * 20.0), o.sy * 0.8 / (lines_.size() * 44.0))
 				l.position = Objects.corner(o, 0, o.sy * 0.5, -o.sz * 0.5 - 0.02)
 				l.rotation.y = PI - o.rot * PI * 0.5
+			elif o.kind == Objects.TILL:  # the price, where a buyer can read it
+				var spec := Objects.till_spec(o.text)
+				l.text = "(blank till - press E)" if String(o.text).strip_edges() == "" else ("%s %s\n%s" % [_commas(spec.price), money_name, spec.label]).strip_edges()
+				l.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+				l.pixel_size = 0.008
+				l.position = Vector3(o.x, o.y + o.sy + 0.45, o.z)
+			elif o.kind == Objects.RADIO:
+				var freq := Objects.radio_freq(o.text)
+				l.text = freq if freq != "" else "(radio off - press E)"
+				l.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+				l.pixel_size = 0.006
+				l.position = Vector3(o.x, o.y + o.sy + 1.5, o.z)
 			elif o.kind == Objects.DISK:
 				var module := _disk_name(o.text)
 				l.text = module if module != "" else "(blank disk)"

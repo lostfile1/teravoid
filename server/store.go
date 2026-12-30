@@ -45,7 +45,9 @@ const (
 	KindNot      // logic gate: on while its input is off
 	KindDelay    // logic gate: follows its input Text seconds later (default 1)
 	KindDisk     // holds a Lua module in Text; computers within 16 m can require() it
-	kindMax      = KindDisk
+	KindTill     // a shop counter: Text is price, what for, seconds; pressing E pays and switches its channel on
+	KindRadio    // Text is a frequency; computers within 16 m broadcast and listen on it
+	kindMax      = KindRadio
 
 	maxObjectsPerChunk = 2048
 	maxTextLen         = vmMaxSource

@@ -400,6 +400,8 @@ func (s *server) register(cx, cz int64, o *Object, persist bool) {
 		}
 	case KindAnd, KindOr, KindNot, KindDelay:
 		s.logic[k] = newLogicGate(o)
+	case KindRadio:
+		s.radioRegister(k, o)
 	case KindPlate, KindTripwire:
 		hx, hz := float32(o.SX)/4, float32(o.SZ)/4 // half size in metres
 		if o.Rot&1 == 1 {
@@ -440,6 +442,11 @@ func (s *server) unregister(cx, cz int64, o *Object) {
 	delete(s.sensors, k)
 	delete(s.cameras, k)
 	delete(s.logic, k)
+	s.radioUnregister(k)
+	if _, on := s.tillOn[k]; on { // a till taken away while its wire is on lets go of it
+		s.tillRelease(k)
+		s.saveTills()
+	}
 	for name, sk := range s.speakers {
 		if sk == k {
 			delete(s.speakers, name)
@@ -576,6 +583,8 @@ func (s *server) use(p *player, cx, cz int64, id uint32) {
 		} else {
 			s.setChannel(o.Ch, 1)
 		}
+	case KindTill:
+		s.tillUse(p, objKey{cx, cz, id}, o)
 	case KindGate:
 		if ch, locked := gateChannel(o.Text); locked && s.channels[ch] == 0 {
 			s.tell(p, "this gate is closed")
@@ -630,7 +639,7 @@ func (s *server) setText(p *player, cx, cz int64, id uint32, action uint8, text 
 	o := &cd.Objects[i]
 	k := objKey{cx, cz, id}
 	switch o.Kind {
-	case KindComputer, KindGate, KindTimer, KindDisplay, KindTerminal, KindLift, KindPiston, KindSign, KindCamera, KindSpeaker, KindDelay, KindDisk:
+	case KindComputer, KindGate, KindTimer, KindDisplay, KindTerminal, KindLift, KindPiston, KindSign, KindCamera, KindSpeaker, KindDelay, KindDisk, KindTill, KindRadio:
 	default:
 		return
 	}
@@ -640,10 +649,37 @@ func (s *server) setText(p *player, cx, cz int64, id uint32, action uint8, text 
 			s.tell(p, "there is too much program text in this chunk; put this computer a little further away")
 			return
 		}
-		if o.Kind == KindComputer && o.Text != text {
-			o.Coder = p.fp // whoever writes the program is the one whose money it handles
+		if (o.Kind == KindComputer || o.Kind == KindTill) && o.Text != text {
+			o.Coder = p.fp // whoever writes the program, or sets the price, is the one whose money it handles
 		}
 		o.Text = text
+		switch o.Kind {
+		case KindTill:
+			price, label, secs := tillSpec(text)
+			switch {
+			case strings.TrimSpace(text) == "":
+			case price <= 0:
+				s.tell(p, "saved, but the first line has to be the price, a whole number like 25")
+			case s.ecoReady():
+				what := ""
+				if label != "" {
+					what = " for '" + label + "'"
+				}
+				wired := ""
+				if o.Ch == 0 {
+					wired = " Now wire it to what it should switch (wire tool: 8)"
+				}
+				s.tell(p, fmt.Sprintf("this till asks %s%s, pays you, and switches its wire on for %g seconds.%s", s.money(price), what, secs, wired))
+			default:
+				s.tell(p, "saved, but the economy is switched off on this server, so the till will not take money")
+			}
+		case KindRadio:
+			if f := radioFreq(text); f != "" && len(s.radios[f]) >= radioMaxPerFreq && s.radioAt[k] != f {
+				s.tell(p, fmt.Sprintf("the frequency %s already has %d radios on this server, which is the most; pick another", f, radioMaxPerFreq))
+			} else if f != "" {
+				s.tell(p, "tuned to "+f+". Computers within 16 m send on it with radio(\"hello\") and hear it with recv() or event()")
+			}
+		}
 		if o.Kind == KindDisk && diskName(text) != "" {
 			s.award(p, "librarian")
 		}
@@ -1187,7 +1223,7 @@ const (
 
 func usesChannel(kind uint8) bool {
 	switch kind {
-	case KindSwitch, KindLamp, KindTimer, KindDoor, KindSlider, KindLift, KindPiston, KindPlate, KindTripwire:
+	case KindSwitch, KindLamp, KindTimer, KindDoor, KindSlider, KindLift, KindPiston, KindPlate, KindTripwire, KindTill:
 		return true
 	}
 	return false
@@ -1198,7 +1234,7 @@ func isLogic(kind uint8) bool { return kind >= KindAnd && kind <= KindDelay }
 var kindNames = map[uint8]string{KindSwitch: "switch", KindLamp: "lamp", KindTimer: "timer", KindDoor: "door",
 	KindSlider: "sliding door", KindLift: "lift", KindPiston: "piston", KindPlate: "pressure plate",
 	KindTripwire: "tripwire", KindComputer: "computer", KindAnd: "AND gate", KindOr: "OR gate",
-	KindNot: "NOT gate", KindDelay: "delay"}
+	KindNot: "NOT gate", KindDelay: "delay", KindTill: "till"}
 
 // freshChannel hands out a channel nobody has been given by a wire before.
 func (s *server) freshChannel() uint16 {
@@ -1424,7 +1460,7 @@ func (s *server) wire(p *player, acx, acz int64, aid uint32, bcx, bcz int64, bid
 	case aComp && bComp:
 		s.tell(p, "computers talk to each other with name(), send() and recv(), not wires")
 	default:
-		s.tell(p, "wires join switches, lamps, timers, doors, lifts, pistons, plates, tripwires, logic gates and computers")
+		s.tell(p, "wires join switches, lamps, timers, doors, lifts, pistons, plates, tripwires, tills, logic gates and computers")
 	}
 }
 

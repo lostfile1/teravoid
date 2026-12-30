@@ -6,7 +6,7 @@ signal connected
 signal disconnected(reason: String)
 signal message(type: int, data: StreamPeerBuffer)
 
-const PROTO_VERSION := 18
+const PROTO_VERSION := 19
 
 # client -> server
 const HELLO := 0x01

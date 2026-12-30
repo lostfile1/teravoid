@@ -141,58 +141,62 @@ type server struct {
 	dir     string
 	started time.Time
 
-	mu        sync.Mutex
-	players   map[uint32]*player
-	nextID    uint32
-	store     *Store
-	cache     map[[2]int64][]byte
-	channels  map[uint16]float32
-	chDirty   map[uint16]struct{}
-	comps     map[objKey]Machine
-	timers    map[objKey]*timerDev
-	gates     map[string]gateLoc
-	claims    []claim
-	ranks     rankBook
-	spawn     spawnPoint
-	jr        journal
-	builds    map[string]*buildMeta
-	eco       economy
-	jobs      jobBook
-	owners    []string
-	motd      string
-	id        *identity
-	idOnce    sync.Once
-	acc       accessList // bans and the whitelist (access.json)
-	refused   []someone  // turned away by the whitelist recently
-	avatarsOn bool
-	mods      []Machine
-	running   map[objKey]bool // computers to start again after a restart
-	runDirty  bool
-	names     map[string]Machine // network names computers gave themselves
-	displays  map[objKey]string  // display piece -> computer name it shows
-	lastSave  time.Time
-	sensors   map[objKey]sensor
-	cameras   map[objKey]*camera
-	speakers  map[string]objKey // speaker name -> the piece
-	claimSize int64
-	claimMax  int
-	modData   map[string]map[string]string
-	allowTP   bool
-	voice     bool
-	listWho   bool
-	name      string
-	chSave    bool   // logic channels changed since they were last written
-	nextCh    uint16 // the channel the next new wire gets (wires.json)
-	logic     map[objKey]*logicGate
-	wildOn    bool
-	wild      map[[2]int64]*wildChunk // animals, by the chunk they live in
-	wildH     map[[2]int64]wildHeights
-	lures     map[objKey]*lure
-	lmCache   map[[2]int64]lmCached // where each cell's landmark stands (worked out once)
-	weather   weather
-	backupHrs float64
-	backupMax int
-	lastBack  time.Time
+	mu         sync.Mutex
+	players    map[uint32]*player
+	nextID     uint32
+	store      *Store
+	cache      map[[2]int64][]byte
+	channels   map[uint16]float32
+	chDirty    map[uint16]struct{}
+	comps      map[objKey]Machine
+	timers     map[objKey]*timerDev
+	gates      map[string]gateLoc
+	claims     []claim
+	ranks      rankBook
+	spawn      spawnPoint
+	jr         journal
+	builds     map[string]*buildMeta
+	eco        economy
+	jobs       jobBook
+	tillOn     map[objKey]tillRun         // tills holding their channel on, and until when
+	radios     map[string]map[objKey]bool // frequency -> the radios tuned to it
+	radioAt    map[objKey]string
+	radioSpoke map[objKey]time.Time // when a radio last spoke to players
+	owners     []string
+	motd       string
+	id         *identity
+	idOnce     sync.Once
+	acc        accessList // bans and the whitelist (access.json)
+	refused    []someone  // turned away by the whitelist recently
+	avatarsOn  bool
+	mods       []Machine
+	running    map[objKey]bool // computers to start again after a restart
+	runDirty   bool
+	names      map[string]Machine // network names computers gave themselves
+	displays   map[objKey]string  // display piece -> computer name it shows
+	lastSave   time.Time
+	sensors    map[objKey]sensor
+	cameras    map[objKey]*camera
+	speakers   map[string]objKey // speaker name -> the piece
+	claimSize  int64
+	claimMax   int
+	modData    map[string]map[string]string
+	allowTP    bool
+	voice      bool
+	listWho    bool
+	name       string
+	chSave     bool   // logic channels changed since they were last written
+	nextCh     uint16 // the channel the next new wire gets (wires.json)
+	logic      map[objKey]*logicGate
+	wildOn     bool
+	wild       map[[2]int64]*wildChunk // animals, by the chunk they live in
+	wildH      map[[2]int64]wildHeights
+	lures      map[objKey]*lure
+	lmCache    map[[2]int64]lmCached // where each cell's landmark stands (worked out once)
+	weather    weather
+	backupHrs  float64
+	backupMax  int
+	lastBack   time.Time
 }
 
 func (p *player) close() { p.once.Do(func() { p.conn.Close() }) }
@@ -296,13 +300,14 @@ func (s *server) saveAll() {
 // ---- scripting hosts ----
 
 type compHost struct {
-	s        *server
-	key      objKey
-	payStart time.Time // payouts are counted by the minute
-	pays     int
-	lastSay  time.Time
-	lastBeep time.Time
-	lastTune time.Time
+	s         *server
+	key       objKey
+	payStart  time.Time // payouts are counted by the minute
+	pays      int
+	lastSay   time.Time
+	lastBeep  time.Time
+	lastTune  time.Time
+	lastRadio time.Time
 }
 
 func (h *compHost) In(ch int) float64 {
@@ -575,11 +580,13 @@ func (h *modHost) Say(text string) {
 	h.s.broadcast(b)
 	h.s.mu.Unlock()
 }
-func (h *modHost) Print(line string)     { log.Printf("mod %s: %s", h.name, line) }
-func (h *modHost) Nearest() float64      { return -1 }
-func (h *modHost) Beep(float64, float64) {}
-func (h *modHost) Ports() []uint16       { return nil }
-func (h *modHost) Wired() []WiredPort    { return nil }
+func (h *modHost) Print(line string)           { log.Printf("mod %s: %s", h.name, line) }
+func (h *modHost) Nearest() float64            { return -1 }
+func (h *modHost) Beep(float64, float64)       {}
+func (h *modHost) Ports() []uint16             { return nil }
+func (h *modHost) Radio(string, string) string { return "mods have no radio" }
+func (h *modHost) Radios() []string            { return nil }
+func (h *modHost) Wired() []WiredPort          { return nil }
 func (h *modHost) Charge(string, int64, string) (uint32, string) {
 	return 0, "mods do not handle money"
 }
@@ -705,6 +712,7 @@ func (s *server) tickLoop() {
 				s.checkSensors()
 			}
 			s.tickLogic(now)
+			s.tillTick(now)
 			if n%20 == 3 {
 				s.exploreTick(now)
 			}
@@ -806,6 +814,11 @@ func (s *server) resumeComputers() {
 		s.running[k] = true
 		vm.Start()
 		n++
+		for dz := int64(-1); dz <= 1; dz++ { // so the radios around it are known again
+			for dx := int64(-1); dx <= 1; dx++ {
+				s.store.Get(k.cx+dx, k.cz+dz)
+			}
+		}
 	}
 	if n > 0 {
 		log.Printf("restarted %d computer(s)", n)
@@ -1071,6 +1084,7 @@ func main() {
 		seed: world.Seed, dir: *dir, started: time.Now(), avatarsOn: *avatars,
 		players: map[uint32]*player{}, cache: map[[2]int64][]byte{},
 		channels: map[uint16]float32{}, chDirty: map[uint16]struct{}{},
+		tillOn: map[objKey]tillRun{}, radios: map[string]map[objKey]bool{}, radioAt: map[objKey]string{}, radioSpoke: map[objKey]time.Time{},
 		comps: map[objKey]Machine{}, timers: map[objKey]*timerDev{},
 		gates: map[string]gateLoc{}, logic: map[objKey]*logicGate{}, wildOn: *wildlife, weather: weather{on: *weatherOn, forced: -1}, wild: map[[2]int64]*wildChunk{}, wildH: map[[2]int64]wildHeights{}, lures: map[objKey]*lure{}, running: map[objKey]bool{}, names: map[string]Machine{}, displays: map[objKey]string{},
 		lastSave: time.Now(), sensors: map[objKey]sensor{}, cameras: map[objKey]*camera{}, speakers: map[string]objKey{},
@@ -1110,6 +1124,7 @@ func main() {
 		s.acc.Whitelist = true
 	}
 	loadJSON(filepath.Join(*dir, "channels.json"), &s.channels)
+	s.tillsReset()
 	loadJSON(filepath.Join(*dir, "wires.json"), &s.nextCh)
 	loadJSON(filepath.Join(*dir, "moddata.json"), &s.modData)
 	s.loadMods(filepath.Join(*dir, "mods"))

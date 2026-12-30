@@ -1067,6 +1067,29 @@ func (vm *LuaVM) open() {
 		vm.host.Beep(num(L, 1), float64(L.OptNumber(2, 0.15)))
 		return 0
 	})
+	// radio(text) broadcasts on the nearest radio's frequency; radio(text, "name")
+	// on that one. Every computer near a radio tuned to it gets the text from
+	// recv() or event(), with "radio:name" as the sender. true, or false and why not.
+	set("radio", func(L *lua.LState) int {
+		vm.charge(2048)
+		if problem := vm.host.Radio(L.OptString(2, ""), text(L, 1)); problem != "" {
+			L.Push(lua.LFalse)
+			L.Push(lua.LString(problem))
+			return 2
+		}
+		L.Push(lua.LTrue)
+		return 1
+	})
+	// radios() lists the frequencies in reach, nearest radio first.
+	set("radios", func(L *lua.LState) int {
+		vm.charge(2048)
+		t := L.NewTable()
+		for _, f := range vm.host.Radios() {
+			t.Append(lua.LString(f))
+		}
+		L.Push(t)
+		return 1
+	})
 	set("tune", func(L *lua.LState) int {
 		vm.charge(1024)
 		vm.host.Tune(strings.ToLower(strings.TrimSpace(text(L, 1))), text(L, 2))

@@ -9,7 +9,7 @@ import (
 // str = u16 length + UTF-8. obj = u32 id, u8 kind, i16 x,y,z, u8 rot,
 // u8 sx,sy,sz, u8 color, u16 channel, str text.
 const (
-	ProtoVersion   = 18
+	ProtoVersion   = 19
 	MaxClientFrame = 70 * 1024
 
 	// client -> server

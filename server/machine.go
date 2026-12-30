@@ -38,9 +38,11 @@ type Host interface {
 	Store(key, value string) bool         // keep a value that survives restarts; false when full
 	Load(key string) string
 	Beep(freq, seconds float64)
-	Tune(speaker, notes string) // play notes on the speaker piece with that name
-	Ports() []uint16            // the channels wired to this computer, in the order they were wired
-	Wired() []WiredPort         // the same channels, each with what kind of thing is on it
+	Tune(speaker, notes string)    // play notes on the speaker piece with that name
+	Radio(freq, msg string) string // broadcast on a radio in reach ("" = the nearest one's frequency); "" or why not
+	Radios() []string              // the frequencies of the radios in reach, nearest first
+	Ports() []uint16               // the channels wired to this computer, in the order they were wired
+	Wired() []WiredPort            // the same channels, each with what kind of thing is on it
 	// money: a computer handles the money of whoever last wrote its program
 	Charge(who string, amount int64, what string) (id uint32, problem string) // ask a nearby player to pay
 	ChargeState(id uint32) int                                                // 0 waiting, 1 paid, 2 refused
