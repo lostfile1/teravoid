@@ -8,18 +8,21 @@ Vectrex-style vector world: glowing lines on black, smooth terrain, Go server,
 Godot client.
 
 - **A world too big to run out of**, as exact at the far edge as at spawn.
-- **Build and wire**: 40 pieces, doors and lifts that move, switches, logic
+- **Build and wire**: 41 pieces, doors and lifts that move, switches, logic
   gates, and wires laid along the ground.
 - **Computers you program in Lua**, with screens, keyboards, sound, and
   radios that let them broadcast to each other across the world.
-- **Money made by the players**: tills and computer-run shops, land plots,
-  shared builds with a price, and a job board for paid work.
+- **Money made by the players**: tills, vendors and computer-run shops, land
+  plots, shared builds with a price, and a job board for paid work.
+- **Other people**: friends, parties with their own chat, a map that
+  remembers where you have been, and gates that lead to other servers.
 - **Your own server in one file**: encrypted, with ranks, rollback of
   griefing, and nobody above you. Players are known by their keys.
 - **Your own look**: GLB, VRM or ASCII-art avatars.
 
-New in this version: the **till** (a shop counter that needs no program)
-and the **radio**. Both are described below, under Money and Lua.
+New in this version: a bigger **map**, **friends and parties**, a **guided
+start** for new players, the **vendor** piece, talking on **radios**,
+**gates to other servers**, and the game for **Mac**.
 
 ## Download
 
@@ -29,6 +32,7 @@ Ready-made builds are on the [releases page](https://github.com/lostfile1/teravo
 |---|---|
 | Play on Linux | `TeraVoid-…-linux-x86_64.tar.gz` |
 | Play on Windows | `TeraVoid-…-windows-x86_64.zip` |
+| Play on a Mac | `TeraVoid-…-macos.zip` (Apple and Intel chips) |
 | Run a server on Linux | `teravoid-server-…-linux-x86_64.tar.gz` (or `linux-arm64` for a Raspberry Pi) |
 | Run a server on Windows | `teravoid-server-…-windows-x86_64.zip` |
 | Run a server on a Mac | `teravoid-server-…-macos-arm64.tar.gz` (Apple chips) or `macos-x86_64` (Intel) |
@@ -36,7 +40,9 @@ Ready-made builds are on the [releases page](https://github.com/lostfile1/teravo
 Unpack, then start `TeraVoid` to play or `teravoid-server` to host; each
 download has a short README. The game and the server must be the same
 version. Windows will warn that the program is not signed by a company:
-choose "More info", then "Run anyway". To build from source instead, read on.
+choose "More info", then "Run anyway". A Mac refuses the first time for the
+same reason: open System Settings, Privacy & Security, and choose "Open
+Anyway" (the download's README has the details). To build from source instead, read on.
 
 
 ## Run
@@ -69,7 +75,7 @@ people's lists with `-name "My world"`.
 | 7 | build (click place, right-click remove, Tab piece, R turn, C colour) |
 | 8 | wire (click a piece, then another to join them; right-click cuts) |
 | E | use a switch; sit at a terminal; open a computer, display, sign, gate, timer, lift or piston |
-| M | map of the area, with every gate on the server listed |
+| M | the map (see below); `-` and `=` zoom it, `0` fits it |
 | P | third-person view (see your own avatar) |
 | Ctrl+Z | undo your last build, removal, paste or brush stroke |
 | Q | choose a piece from a grid of pictures |
@@ -97,7 +103,8 @@ Commands (everything a key does has a command too):
 `/run`, `/stop`, `/edit`, `/type <text>` (all four act on what you look at),
 `/map`, `/undo`, `/view` (third person), `/settings`, `/grab`, `/copy`,
 `/wave`, `/dance`, `/cheer`, `/sit`, `/friend <name>`, `/unfriend <name>`,
-`/friends`, `/mute <name>`, `/voice`, `/help`.
+`/friends`, `/party`, `/p <text>`, `/radio <text>`, `/go`, `/tutorial`,
+`/mute <name>`, `/voice`, `/help`.
 Server commands: `/claim [size]`, `/unclaim`, `/trust <name>`, `/untrust <name>`,
 `/plot`, `/tp <chunk x> <chunk z>`, `/who`, `/gates`, `/protect [chunks]`, `/unprotect`,
 `/kick <id>`, `/clearavatar <id>`.
@@ -212,9 +219,6 @@ like a trace on a circuit board (brighter while the channel is on).
 - **Voice chat**: off until you turn it on in settings. Hold B to talk; players
   within about two chunks hear you from where you stand. `/mute <name>`
   silences someone for you. A server can turn relaying off with `-voice=false`.
-- **Friends**: `/friend <name>` remembers a player by their key, marks their
-  name tag, and makes the server list say which servers they are on. Servers
-  can opt out of reporting who is online with `-list-players=false`.
 - **Undo**: Ctrl+Z takes back your last action. A held brush stroke or a pasted
   blueprint counts as one action. Each player has their own history of 40
   steps, which lasts until they leave. Undoing a terrain edit puts the affected
@@ -263,6 +267,38 @@ like a trace on a circuit board (brighter while the channel is on).
   `tower`. Walk through to use it. Add a channel, `home>tower@5`, and the gate
   only works while channel 5 is on, so a switch or a computer can open and
   close it. A closed gate is drawn crossed out.
+- **Gates to other servers**: name a gate `out>//play.example.org` (or
+  `//203.0.113.5:7777`) and it leads to another TeraVoid server. Stepping in
+  only makes an offer: the game shows the address and the player types `/go`
+  to travel, or walks away. Your key and avatar go with you, so you are the
+  same `nick#tag` there; money, builds, plots and ranks belong to each
+  server. The first visit remembers the new server's identity like any other
+  (see Encryption). `@channel` works on these gates too.
+- **The map** (M): north is up and you are in the middle. The ground you
+  have seen on a server is remembered (per server, in the game's own
+  folder, up to 30,000 squares) and drawn dimmer than what is loaded now.
+  On it: the spawn, your plots and plots you may build in, landmarks you
+  have found, open jobs and jobs you took, friends and your party, gates,
+  and the tills and vendors you have passed. Anything off the edge is
+  listed with its distance and direction.
+- **Friends**: `/friend <name>` marks a player by their key (the mark
+  travels with you: name tags, and the server list says which servers they
+  are on) and asks them to be friends on this server; they answer with
+  `/friend accept <name>`. Friends are told when you come and go, show on
+  each other's map, and can ask to join each other: `/friend go <name>`
+  asks, `/friend let <name>` brings them over, and nobody is moved without
+  that yes (it follows the server's teleport setting). `/friends` lists
+  them, `/unfriend <name>` ends it quietly. Servers can opt out of reporting
+  who is online with `-list-players=false`.
+- **Parties**: `/party invite <name>` starts a group for this sitting (up to
+  16); they join with `/party join`. `/p <text>` talks to the party only,
+  its members show on the map, and standing in your plot, `/trust party`
+  lets them all build there (`/untrust <name>` takes one off again).
+  `/party leave`, `/party kick <name>`; leaving the server leaves the party.
+- **Guided start**: a new player gets a small box that walks them through
+  moving, flying, placing a piece, wiring a switch to a door, running a
+  program and opening the map, each step ticking off when they do it.
+  `/tutorial` shows it again, `/tutorial off` hides it.
 - **Avatars**: `.glb`, `.vrm` or `.txt` (ASCII art), 24 MB limit. Drop the file
   on the window or use `/avatar`. It is stored with your client and offered to
   every server you join. Files are shared by content hash, so the same avatar
@@ -369,7 +405,10 @@ with `radio:market` as the sender:
     if from == "radio:market" then print(text) end
 
 Players standing within 24 m of such a radio hear it in chat too, at most
-one line a second per radio. With several radios nearby, `radio(text,
+one line a second per radio, and can talk on it: `/radio hello` speaks on
+the radio you stand by (`/radio market hello` if several are in earshot).
+Everyone by a radio on that frequency hears it, and computers get it as
+`nick#tag: hello`. That makes a pair of radios a long-distance chat line. With several radios nearby, `radio(text,
 "frequency")` picks one and `radios()` lists them. A computer can broadcast
 once a second, 200 characters at a time, and a frequency holds 64 radios on
 a server. Anyone can place a radio and listen, so a frequency is public:
@@ -624,6 +663,21 @@ price. A computer wired to a till sees it as a signal, so `wait()` can count
 sales or do more than switch a wire. As with computers, the money goes to
 whoever last set the price, so keep your tills on your own plot.
 
+**Vendors: selling a build or a note.** A **vendor** is a till that hands
+something over instead of switching a wire. Its three lines:
+
+    40
+    Plans for my tower
+    build tower
+
+The price, what it is, and what the buyer gets: `build <name>` is a build
+you shared with the server (`/bp share <name>`): the buyer owns it from then
+on and it lands in their blueprints, whatever price it has in `/builds`.
+Only the player who shared a build can sell it. `letter <text>` hands the
+buyer a note, which also goes into their `/mail`: a door code, a ticket, a
+clue. Paying works as at a till: E, then E again or `/accept`; pressing E on
+a build you already own just gives it to you again.
+
 **The job board.** Players post paid work for each other:
 
     /job post 200 build a bridge over this river
@@ -867,7 +921,8 @@ rank the first time it starts.
 - `server/builds.go`   the library of shared builds
 - `server/economy.go`  money: accounts, earning, paying, computers that charge
 - `server/jobs.go`     the job board
-- `server/shop.go`     tills (pay to switch a wire) and radios (computers broadcasting)
+- `server/shop.go`     tills, vendors and radios
+- `server/social.go`   friends, parties and the map's markers
 - `server/luahints.go` plainer Lua error messages
 - `server/deploy/`     start-on-boot service, install script, Dockerfile
 - `server/wildlife.go` birds, fish and critters
@@ -895,7 +950,8 @@ its own licence file in that folder.
 ## Making the downloads
 
 `tools/build-release.sh 0.1.0` builds everything on the releases page into
-`dist/`: the game for Linux and Windows and the server for Linux, Windows
-and macOS, with a `SHA256SUMS.txt`. It needs Go, zip, tar and Godot 4.8 with
+`dist/`: the game for Linux, Windows and macOS and the server for Linux,
+Windows and macOS, with a `SHA256SUMS.txt`. The Mac game is signed only
+"ad hoc" (nobody's name on it), which is why macOS asks before opening it. It needs Go, zip, tar and Godot 4.8 with
 its export templates (`GODOT=/path/to/godot` if it is not called `godot`).
 The icon is `client/icon.svg`; `icon.png` and `icon.ico` are made from it.

@@ -1011,6 +1011,22 @@ func _build_ui() -> void:
 	ed_lua.add_color_region("'", "'", Color("8dff9a"))
 	ed_lua.add_color_region("[[", "]]", Color("8dff9a"))
 
+	tut_box = PanelContainer.new()  # the guided start, on the right
+	tut_box.set_anchors_and_offsets_preset(Control.PRESET_CENTER_RIGHT)
+	tut_box.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	tut_box.grow_vertical = Control.GROW_DIRECTION_BOTH
+	tut_box.offset_right = -14
+	tut_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	tut_box.add_theme_stylebox_override("panel", UiTheme.box(Color(0.03, 0.02, 0.07, 0.7), Color(0.36, 1.0, 0.56, 0.6), 1, 9.0))
+	tut_box.visible = false
+	layer.add_child(tut_box)
+	tut_label = Label.new()
+	tut_label.modulate = Color("c8ffd6")
+	tut_label.add_theme_font_override("font", mono)
+	tut_label.add_theme_font_size_override("font_size", 14)
+	tut_box.add_child(tut_label)
+	net.sent.connect(_tut_sent)
+
 	map_view = MapView.new()
 	map_view.main = self
 	map_view.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -1060,6 +1076,7 @@ func _load_settings() -> void:
 		menus.set_servers(cfg.get_value("servers", "list", []))
 		menus.set_directories(cfg.get_value("servers", "directories", []))
 		friends = cfg.get_value("friends", "list", {})
+		tut_done = cfg.get_value("start", "done", false)
 		voice_on = cfg.get_value("sound", "voice", false)
 		var last: String = cfg.get_value("net", "host", "")
 		if last != "":
@@ -1106,6 +1123,7 @@ func _save_settings() -> void:
 	cfg.set_value("servers", "list", menus.servers)
 	cfg.set_value("servers", "directories", menus.directories)
 	cfg.set_value("friends", "list", friends)
+	cfg.set_value("start", "done", tut_done)
 	for id in binds:
 		cfg.set_value("keys", id, binds[id])
 	cfg.set_value("sound", "voice", voice_on)
@@ -1325,6 +1343,8 @@ func _on_connected() -> void:
 func _on_disconnected(reason: String) -> void:
 	print("disconnected: ", reason)
 	in_world = false
+	_map_save()
+	_tut_show()
 	_clear_world()
 	for id in players:
 		players[id].node.queue_free()
@@ -1390,6 +1410,11 @@ func _on_message(type: int, sp: StreamPeerBuffer) -> void:
 			compass.visible = true
 			status.text = ""
 			_say("* connected as %s#%s%s  -  /help lists the controls" % [my_nick, my_tag, " (admin)" if is_admin else ""])
+			_map_load(host_edit.text.strip_edges())
+			if not tut_done and tut_step < 0:
+				tut_step = 0
+			tut_from = pos
+			_tut_show()
 			if net.identity_note != "":
 				_say("* " + net.identity_note)
 			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
@@ -1526,6 +1551,17 @@ func _on_message(type: int, sp: StreamPeerBuffer) -> void:
 			_say("* %s: %s" % [["achievement", "discovered", "notice", "mail", "payment"][clampi(toast_kind, 0, 4)], toast_title])
 		Net.WEATHER:
 			weather_target = sp.get_u8() / 255.0
+		Net.GOTO:
+			_offer_server(Net.get_str(sp))
+		Net.MARKS:
+			map_marks.clear()
+			for i in sp.get_u16():
+				var mk := sp.get_u8()
+				var mcx := sp.get_64()
+				var mcz := sp.get_64()
+				var mx := sp.get_float()
+				var mz := sp.get_float()
+				map_marks.append([mk, mcx, mcz, mx, mz, Net.get_str(sp)])
 		Net.MONEY:  # what I have, for the corner of the screen
 			money_on = sp.get_u8() != 0
 			money = sp.get_64()
@@ -1697,6 +1733,7 @@ const USE_HINTS := {
 	Objects.DISK: "E  write the Lua module on this disk",
 	Objects.TILL: "E  set this till's price",
 	Objects.RADIO: "E  tune this radio",
+	Objects.VENDOR: "E  set what this vendor sells",
 }
 
 
@@ -1807,6 +1844,12 @@ func _process(delta: float) -> void:
 				else:
 					hint = "E  pay %s %s%s      (/edit changes it)" % [_commas(spec.price), money_name if money_name != "" else "credits",
 						(": " + spec.label) if spec.label != "" else ""]
+			elif aim.obj.kind == Objects.VENDOR and String(aim.obj.text).strip_edges() != "":
+				var vend := Objects.vend_spec(aim.obj.text)
+				if vend.price <= 0 or vend.kind == "":
+					hint = "this vendor is not set up yet      (/edit to fix it)"
+				else:
+					hint = "E  buy for %s %s: %s      (/edit changes it)" % [_commas(vend.price), money_name if money_name != "" else "credits", vend.label]
 			elif aim.obj.kind == Objects.RADIO and Objects.radio_freq(aim.obj.text) != "":
 				hint = "E  retune this radio      (now on %s)" % Objects.radio_freq(aim.obj.text)
 	aim_hint.text = hint
@@ -1835,6 +1878,11 @@ func _process(delta: float) -> void:
 	_update_compass()
 	if map_view.visible:
 		map_view.queue_redraw()
+	seen_tick += delta
+	if seen_tick > 60.0:  # keep the map's memory on disk without waiting for the end
+		seen_tick = 0.0
+		_map_save()
+	_tut_tick(delta)
 	_pump_places(delta)
 	_update_sounds(delta)
 
@@ -2189,6 +2237,8 @@ func _unhandled_input(e: InputEvent) -> void:
 		if _ui_open():
 			return
 		var code: int = e.physical_keycode
+		if map_view.visible and _map_key(code):
+			return
 		if code >= KEY_1 and code <= KEY_8:
 			tool = (code - KEY_1) as Tool
 			return
@@ -2648,7 +2698,7 @@ func _use() -> void:
 	match int(o.kind):
 		Objects.SWITCH, Objects.DOOR, Objects.SLIDER:  # doors and sliders open and close by hand too
 			_send_obj_msg(Net.USE, aim.chunk, o.id)
-		Objects.TILL:  # a blank till is set up; one with a price is paid at (/edit changes it)
+		Objects.TILL, Objects.VENDOR:  # a blank one is set up; one with a price is paid at (/edit changes it)
 			if String(o.text).strip_edges() == "":
 				_open_editor(aim.chunk, o)
 			else:
@@ -2769,6 +2819,8 @@ func _open_editor(c: Dictionary, o: Dictionary) -> void:
 			ed_title.text = "Delay  -  how many seconds its result lags behind its input (0.05 to 3600)"
 		Objects.TILL:
 			ed_title.text = "Till  -  line 1: the price.   line 2: what it is for.   line 3: seconds its wire stays on (3 if left out)"
+		Objects.VENDOR:
+			ed_title.text = "Vendor  -  line 1: the price.   line 2: what it is.   line 3: build <a build you shared>   or   letter <text handed to the buyer>"
 		Objects.RADIO:
 			ed_title.text = "Radio  -  write a frequency (any word or number). Computers within 16 m send on it with radio(\"text\")"
 		Objects.DISK:
@@ -2789,6 +2841,8 @@ func _open_editor(c: Dictionary, o: Dictionary) -> void:
 		ed_text.placeholder_text = "25\nOpen the vault\n5"
 	elif o.kind == Objects.RADIO:
 		ed_text.placeholder_text = "market"
+	elif o.kind == Objects.VENDOR:
+		ed_text.placeholder_text = "40\nPlans for my tower\nbuild tower"
 	editor.visible = true
 	_refresh_screen("%d,%d,%d" % [c.cx, c.cz, o.id])
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
@@ -3476,8 +3530,8 @@ func _chat_submitted(text: String) -> void:
 			if nums.size() == 2:
 				_send_set_ch({"cx": cx, "cz": cz}, int(nums[0]), int(nums[1]))
 		"/text":
-			piece_text = text.trim_prefix("/text").strip_edges()
-			_say("* the next gate or timer you place gets: " + piece_text)
+			piece_text = text.trim_prefix("/text").strip_edges().replace("\\n", "\n")  # \n starts a new line
+			_say("* the next piece you place gets the text: " + piece_text.replace("\n", " / "))
 		"/brush":
 			if nums.size() >= 1:
 				brush_radius = clampf(nums[0], 1.0, 24.0)
@@ -3543,9 +3597,19 @@ func _chat_submitted(text: String) -> void:
 		"/copy":
 			_hold(false)
 		"/friend", "/unfriend", "/mute":
+			# /friend add|accept|decline|remove|go|let ... are the server's; a bare
+			# /friend <name> marks them here (that mark travels with you) and asks them on this server
+			if a[0] == "/friend" and a.size() > 1 and a[1].to_lower() in ["add", "accept", "decline", "remove", "delete", "go", "visit", "join", "let", "allow", "yes", "list"]:
+				_send_chat_line(text)
+				return
 			var id := _find_player(a[1]) if a.size() > 1 else -1
 			if id < 0:
-				_say("* usage: %s <player id, name or tag>   (they must be online; /who lists ids)" % a[0])
+				if a[0] == "/friend" and a.size() > 1:
+					_send_chat_line("/friend add " + a[1])  # not in sight: the server may still know them
+				elif a[0] == "/unfriend" and a.size() > 1:
+					_send_chat_line("/friend remove " + a[1])
+				else:
+					_say("* usage: %s <player id, name or tag>   (/who lists ids)" % a[0])
 			elif a[0] == "/mute":
 				players[id].muted = not players[id].muted
 				_say("* %s is %s" % [players[id].nick, "muted" if players[id].muted else "no longer muted"])
@@ -3553,13 +3617,20 @@ func _chat_submitted(text: String) -> void:
 				friends[players[id].fp] = players[id].nick
 				_mark_friend(players[id])
 				_save_settings()
-				_say("* %s is now a friend; the server list will point out servers they are on" % players[id].nick)
+				_say("* %s is marked as a friend; the server list will point out servers they are on" % players[id].nick)
+				_send_chat_line("/friend add " + players[id].tag)
 			else:
 				friends.erase(players[id].fp)
 				_save_settings()
 				_say("* %s removed from friends" % players[id].nick)
+				_send_chat_line("/friend remove " + players[id].tag)
 		"/friends":
-			_say("* friends: " + (", ".join(friends.values()) if not friends.is_empty() else "(none yet - /friend <name>)"))
+			_say("* marked as friends (on every server): " + (", ".join(friends.values()) if not friends.is_empty() else "(none yet - /friend <name>)"))
+			_send_chat_line("/friends")
+		"/go":  # through a gate to another server
+			_goto_server()
+		"/tutorial":
+			_tutorial_command(a[1].to_lower() if a.size() > 1 else "")
 		"/voice":
 			_apply_setting("voice", not voice_on)
 			_say("* voice chat %s%s" % ["on" if voice_on else "off", " - hold B to talk" if voice_on else ""])
@@ -3579,7 +3650,7 @@ func _chat_submitted(text: String) -> void:
 			_bp_command(a)
 		"/edit":  # open the settings of whatever you are looking at
 			aim = _raycast()
-			if aim.get("obj") != null and aim.obj.kind in [Objects.COMPUTER, Objects.DISK, Objects.DELAY, Objects.GATE, Objects.TIMER, Objects.DISPLAY, Objects.TERMINAL, Objects.SIGN, Objects.LIFT, Objects.PISTON, Objects.CAMERA, Objects.SPEAKER, Objects.TILL, Objects.RADIO]:
+			if aim.get("obj") != null and aim.obj.kind in [Objects.COMPUTER, Objects.DISK, Objects.DELAY, Objects.GATE, Objects.TIMER, Objects.DISPLAY, Objects.TERMINAL, Objects.SIGN, Objects.LIFT, Objects.PISTON, Objects.CAMERA, Objects.SPEAKER, Objects.TILL, Objects.RADIO, Objects.VENDOR]:
 				_open_editor(aim.chunk, aim.obj)
 			else:
 				_say("* look at a computer, display, terminal, gate, timer, till or radio first")
@@ -3618,14 +3689,16 @@ func _chat_submitted(text: String) -> void:
 			_say("* /spawn takes you to where new players appear (admins move it with /setspawn)")
 			_say("* griefing (mods and admins): /inspect shows who changed what around you; /rollback <name#tag> <6h> undoes one player's changes")
 			_say("* ranks: /rank shows yours and every other; /rank help for giving and changing them")
-			_say("* /wave /dance /cheer /sit   /friend /unfriend /friends /mute <name>   /voice")
+			_say("* /wave /dance /cheer /sit   /mute <name>   /voice")
 			_say("* tools 1 walk  2 raise  3 lower  4 flatten  5 smooth  6 clear plants  7 build  8 wire")
 			_say("* wire tool: click a switch, then a lamp, door or computer to join them; right-click cuts; /ch <n> sets a channel by hand")
 			_say("* logic without code: and gate, or gate, not gate, delay (Q to pick them); wire into a gate = input, from a gate = result")
 			_say("* computers run Lua: E opens the editor (examples, find, .lua files); a disk piece holds a module for require()")
 			_say("* /tp /fly /tool /piece /size /ch /text /brush /place /remove /use /raise /lower /flatten /smooth")
 			_say("* /clear /regrow /plants /undo /bp /edit /map /avatar (/avatar clips) /demo   sound: /thunder /steps /ambient /nature, /volume")
-			_say("* shops without code: a till piece takes a price and switches its wire on when paid; a radio piece lets computers broadcast to each other")
+			_say("* friends: /friend <name> marks and asks someone; /friends; /friend go <name> asks to join them.   parties: /party invite <name>, /p <text>, /trust party")
+			_say("* map: M (- and = zoom). radio: /radio <text> by a radio. gates can lead to other servers: /go. /tutorial shows the guided start")
+			_say("* shops without code: a till piece takes a price and switches its wire on when paid; a vendor sells a build or a letter; a radio piece lets computers broadcast")
 			_say("* jobs: /jobs lists paid work other players have posted; /job post <reward> <what you want done> posts your own; /job explains the rest")
 			_say("* money: /money shows yours and how to earn it; /pay <name#tag> <amount>; /accept or /decline when a computer asks you to pay")
 			_say("* builds to share: /bp save <name>, /bp share <name>, /bp shared, /bp get <name>, /bp paste <name>   (/bp lists it all)")
@@ -3638,6 +3711,47 @@ func _chat_submitted(text: String) -> void:
 			var sp := net.begin(Net.CHAT)  # plain chat, or a server command
 			Net.put_str(sp, text)
 			net.finish(sp)
+
+
+func _send_chat_line(line: String) -> void:
+	var sp := net.begin(Net.CHAT)
+	Net.put_str(sp, line)
+	net.finish(sp)
+
+
+# ------------------------------------------------- gates to other servers
+
+var goto_addr := ""      # where the gate you last stepped into leads
+var goto_until := 0      # ticks (ms) until that offer lapses
+
+
+## A gate leads to another server. Nothing happens until the player says /go:
+## a gate must not be able to carry anyone off their server by itself.
+func _offer_server(addr: String) -> void:
+	if addr == "" or addr.length() > 80:
+		return
+	var fresh := addr != goto_addr or Time.get_ticks_msec() > goto_until
+	goto_addr = addr
+	goto_until = Time.get_ticks_msec() + 30000
+	if fresh:
+		toasts.append([2, "Gate to another server", addr + "  -  type /go to travel there"])
+		_say("* this gate leads to another server: %s" % addr)
+		_say("* type /go to travel there (your key and avatar go with you; money, builds and ranks belong to each server). Walk away to stay")
+
+
+func _goto_server() -> void:
+	if goto_addr == "" or Time.get_ticks_msec() > goto_until:
+		_say("* /go follows a gate that leads to another server: step into one first")
+		return
+	var addr := goto_addr
+	goto_addr = ""
+	_map_save()
+	net.close()
+	_on_disconnected("travelling to " + addr)
+	cx = 0
+	cz = 0
+	host_edit.text = addr
+	_connect_pressed()
 
 
 func teleport(tx: int, tz: int, announce: bool) -> void:
@@ -4704,30 +4818,164 @@ class MapView extends Control:
 
 var map_view: MapView
 var map_gates: Array = []         # [name, chunk x, chunk z] for every gate on the server
+var map_marks: Array = []         # [kind, chunk x, chunk z, x, z, label] from the server: plots, landmarks, jobs, friends
+var map_zoom := 0.0               # pixels per chunk; 0 = fit what is loaded
+var seen := {}                    # chunk key -> [chunk x, chunk z, height in the middle]: ground you have seen on this server
+var seen_shops := {}              # "cx,cz,id" -> [chunk x, chunk z, x, z, label]: tills and vendors you have passed
+var seen_dirty := false
+var seen_file := ""
+var seen_tick := 0.0
 
 const DIRS := ["N", "NE", "E", "SE", "S", "SW", "W", "NW"]
+const SEEN_MAX := 30000
+const MARK_LOOK := [  # colour and letter for each kind of marker
+	["ffffff", "S"], ["5dff8f", "P"], ["a7ffbf", "p"], ["ffd75f", "L"], ["ff9f1c", "J"], ["7ef9ff", "F"], ["ff7ad9", "T"], ["ff9f1c", "j"]]
 
 
 func _toggle_map() -> void:
 	map_view.visible = not map_view.visible
 	if map_view.visible:
 		net.finish(net.begin(Net.MAP_REQ))  # ask for the full gate list
+		net.finish(net.begin(Net.MARKS_ASK))  # and for plots, landmarks, jobs and friends
+		_note_shops()
+	else:
+		_map_save()
 
 
-## Top-down map of everything loaded around you. North is up and you are in
-## the middle. Far-away gates are listed with their distance and direction.
-func _draw_map(c: Control) -> void:
-	var size := c.size
-	var cell := minf(size.x, size.y) / (view_radius * 2 + 3.0)
-	var mid := size * 0.5
-	var here := mid - Vector2(pos.x, pos.z) / Terrain.SIZE * cell  # corner of our chunk
-	c.draw_rect(Rect2(Vector2.ZERO, size), Color(0, 0, 0, 0.85))
+## Remember the ground of a chunk that has just been drawn.
+func _seen_note(k: String, ccx: int, ccz: int, h) -> void:
+	var mid: int = h[16 * Terrain.VERTS + 16]
+	if seen.has(k) and seen[k][2] == mid:
+		return
+	seen[k] = [ccx, ccz, mid]
+	seen_dirty = true
+	if seen.size() > SEEN_MAX:  # the oldest memories go first
+		var drop := seen.size() - SEEN_MAX + 500
+		for old in seen.keys().slice(0, drop):
+			seen.erase(old)
+
+
+## Note the tills and vendors in the chunks around, and forget ones that are gone.
+func _note_shops() -> void:
+	for sk in seen_shops.keys():
+		var sh: Array = seen_shops[sk]
+		if chunks.has(key(sh[0], sh[1])):
+			seen_shops.erase(sk)
 	for k in chunks:
 		var ch: Dictionary = chunks[k]
+		for id in ch.objs:
+			var o: Dictionary = ch.objs[id]
+			var label := ""
+			if o.kind == Objects.TILL and String(o.text).strip_edges() != "":
+				var spec := Objects.till_spec(o.text)
+				label = ("%s: %s" % [spec.label if spec.label != "" else "till", _commas(spec.price)])
+			elif o.kind == Objects.VENDOR and String(o.text).strip_edges() != "":
+				var vend := Objects.vend_spec(o.text)
+				label = "%s: %s" % [vend.label, _commas(vend.price)]
+			if label != "" and seen_shops.size() < 500:
+				seen_shops["%d,%d,%d" % [ch.cx, ch.cz, id]] = [ch.cx, ch.cz, float(o.x), float(o.z), label]
+				seen_dirty = true
+
+
+func _exit_tree() -> void:
+	_map_save()
+
+
+## Each server's map is kept in its own file, named after its address.
+func _map_load(address: String) -> void:
+	seen.clear()
+	seen_shops.clear()
+	map_marks.clear()
+	seen_dirty = false
+	var safe := ""
+	for ch in address.to_lower():
+		safe += ch if (ch >= "a" and ch <= "z") or (ch >= "0" and ch <= "9") or ch == "." or ch == "-" else "_"
+	DirAccess.make_dir_recursive_absolute("user://maps")
+	seen_file = "user://maps/%s.map" % safe
+	var f := FileAccess.open(seen_file, FileAccess.READ)
+	if f == null:
+		return
+	var data = f.get_var()  # plain data only: no objects are decoded
+	if typeof(data) != TYPE_DICTIONARY or typeof(data.get("seen")) != TYPE_ARRAY or typeof(data.get("shops", [])) != TYPE_ARRAY:
+		return
+	for e in data.seen:
+		if typeof(e) == TYPE_ARRAY and e.size() == 3 and typeof(e[0]) == TYPE_INT and typeof(e[1]) == TYPE_INT and typeof(e[2]) == TYPE_INT and seen.size() < SEEN_MAX:
+			seen[key(e[0], e[1])] = e
+	for e in data.get("shops", []):
+		if typeof(e) == TYPE_ARRAY and e.size() == 5 and typeof(e[0]) == TYPE_INT and typeof(e[1]) == TYPE_INT and typeof(e[4]) == TYPE_STRING and seen_shops.size() < 500:
+			seen_shops["%d,%d,%d" % [e[0], e[1], seen_shops.size()]] = [e[0], e[1], float(e[2]), float(e[3]), e[4].substr(0, 80)]
+
+
+func _map_save() -> void:
+	if not seen_dirty or seen_file == "":
+		return
+	var f := FileAccess.open(seen_file, FileAccess.WRITE)
+	if f == null:
+		return
+	f.store_var({"v": 1, "seen": seen.values(), "shops": seen_shops.values()})
+	seen_dirty = false
+
+
+## Writes a label on the map, moved down a line at a time until it is clear of the labels already there.
+func _map_label(c: Control, used: Array, at: Vector2, text: String, font_size: int, colour: Color) -> void:
+	var box := Rect2(at + Vector2(0, -font_size), Vector2(mono.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x, font_size + 2))
+	for tries in 10:
+		var clash := false
+		for u: Rect2 in used:
+			if u.intersects(box):
+				clash = true
+				break
+		if not clash:
+			break
+		box.position.y += font_size + 3
+	used.append(box)
+	c.draw_string(mono, box.position + Vector2(0, font_size), text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, colour)
+
+
+## Where a spot in the world lands on the map, in pixels.
+func _map_px(here: Vector2, cell: float, mcx: int, mcz: int, mx: float, mz: float) -> Vector2:
+	return here + (Vector2(float(mcx - cx), float(mcz - cz)) + Vector2(mx, mz) / Terrain.SIZE) * cell
+
+
+## Top-down map. North is up and you are in the middle. The ground you have
+## seen on this server is remembered and drawn dimmer than what is loaded
+## now; - and = zoom. Plots, landmarks you found, open jobs, friends and your
+## party come from the server; anything off the edge is listed with its
+## distance and direction.
+func _draw_map(c: Control) -> void:
+	var size := c.size
+	var fit := minf(size.x, size.y) / (view_radius * 2 + 3.0)
+	var cell := map_zoom if map_zoom > 0.0 else fit
+	var mid := size * 0.5
+	var here := mid - Vector2(pos.x, pos.z) / Terrain.SIZE * cell  # corner of our chunk
+	c.draw_rect(Rect2(Vector2.ZERO, size), Color(0, 0, 0, 0.88))
+	var used: Array = []  # where labels already are, so that they do not pile up
+	var span_x := int(size.x / cell / 2.0) + 2
+	var span_z := int(size.y / cell / 2.0) + 2
+	for k in seen:  # remembered ground
+		if chunks.has(k):
+			continue
+		var e: Array = seen[k]
+		var dx: int = e[0] - cx
+		var dz: int = e[1] - cz
+		if absi(dx) > span_x or absi(dz) > span_z:
+			continue
+		var col := Terrain.color_for(e[2])
+		var corner := here + Vector2(dx, dz) * cell
+		c.draw_rect(Rect2(corner, Vector2(cell, cell)), Color(col.r, col.g, col.b, 0.13))
+		if cell >= 8.0:
+			c.draw_rect(Rect2(corner, Vector2(cell, cell)), Color(col.r, col.g, col.b, 0.25), false, 1.0)
+	for k in chunks:
+		var ch: Dictionary = chunks[k]
+		if absi(ch.cx - cx) > span_x or absi(ch.cz - cz) > span_z:
+			continue
 		var corner := here + Vector2(ch.cx - cx, ch.cz - cz) * cell
 		var col := Terrain.color_for(ch.h[16 * Terrain.VERTS + 16])
 		c.draw_rect(Rect2(corner, Vector2(cell, cell)), Color(col.r, col.g, col.b, 0.22))
-		c.draw_rect(Rect2(corner, Vector2(cell, cell)), Color(col.r, col.g, col.b, 0.6), false, 1.0)
+		if cell >= 5.0:
+			c.draw_rect(Rect2(corner, Vector2(cell, cell)), Color(col.r, col.g, col.b, 0.6), false, 1.0)
+		if cell < 10.0:
+			continue  # too small to show pieces
 		for id in ch.objs:
 			var o: Dictionary = ch.objs[id]
 			var p := corner + Vector2(o.x, o.z) / Terrain.SIZE * cell
@@ -4735,11 +4983,40 @@ func _draw_map(c: Control) -> void:
 			if o.kind == Objects.GATE:
 				c.draw_polyline(PackedVector2Array([p + Vector2(0, -6), p + Vector2(6, 0), p + Vector2(0, 6),
 					p + Vector2(-6, 0), p + Vector2(0, -6)]), oc, 2.0)
-				c.draw_string(mono, p + Vector2(9, 4), o.text, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, oc)
+				_map_label(c, used, p + Vector2(9, 4), String(o.text).get_slice(">", 0), 12, oc)
 			elif o.kind != Objects.PLANT:  # footprint, to scale
 				var hs := Objects.half(o) / Terrain.SIZE * cell
 				hs = Vector2(maxf(hs.x, 1.5), maxf(hs.y, 1.5))
 				c.draw_rect(Rect2(p - hs, hs * 2.0), oc, false, 1.0)
+	# shops: tills and vendors you have passed
+	var inside := Rect2(Vector2(8, 8), size - Vector2(16, 16))
+	for sk in seen_shops:
+		var sh: Array = seen_shops[sk]
+		var p := _map_px(here, cell, sh[0], sh[1], sh[2], sh[3])
+		if inside.has_point(p):
+			c.draw_rect(Rect2(p - Vector2(4, 4), Vector2(8, 8)), Color("5dff8f"), false, 2.0)
+			if cell >= 10.0:
+				_map_label(c, used, p + Vector2(8, 4), sh[4], 11, Color("5dff8f"))
+	# the server's markers; the ones off the edge go in the list
+	var far: Array = []  # [metres, text, colour]
+	for m in map_marks:
+		var look: Array = MARK_LOOK[clampi(m[0], 0, MARK_LOOK.size() - 1)]
+		var colour := Color(look[0])
+		var p := _map_px(here, cell, m[1], m[2], m[3], m[4])
+		if inside.has_point(p):
+			c.draw_circle(p, 7.0, Color(colour.r, colour.g, colour.b, 0.25))
+			c.draw_arc(p, 7.0, 0, TAU, 16, colour, 1.5)
+			c.draw_string(mono, p + Vector2(-3.5, 4), look[1], HORIZONTAL_ALIGNMENT_LEFT, -1, 11, colour)
+			_map_label(c, used, p + Vector2(11, 4), String(m[5]).substr(0, 60), 12, colour)
+		else:
+			var d := (Vector2(float(m[1] - cx), float(m[2] - cz)) + (Vector2(m[3], m[4]) - Vector2(pos.x, pos.z)) / Terrain.SIZE) * Terrain.SIZE
+			far.append([d.length(), "%s  %s  %s %s" % [look[1], String(m[5]).substr(0, 34), _nice_distance(d.length()),
+				DIRS[posmod(int(round(atan2(d.x, -d.y) / (TAU / 8.0))), 8)]], colour])
+	for g in map_gates:
+		var d := Vector2(float(g[1] - cx), float(g[2] - cz)) * Terrain.SIZE
+		if absf(d.x) > span_x * Terrain.SIZE or absf(d.y) > span_z * Terrain.SIZE or not chunks.has(key(g[1], g[2])):
+			far.append([d.length(), "G  %s  %s %s" % [g[0], _nice_distance(d.length()),
+				DIRS[posmod(int(round(atan2(d.x, -d.y) / (TAU / 8.0))), 8)]], Color("ffd0ec")])
 	var now := Time.get_ticks_msec()
 	for id in players:
 		var pl: Dictionary = players[id]
@@ -4747,24 +5024,135 @@ func _draw_map(c: Control) -> void:
 			continue
 		var p := here + (Vector2(pl.cx - cx, pl.cz - cz) + Vector2(pl.pos.x, pl.pos.z) / Terrain.SIZE) * cell
 		c.draw_circle(p, 4.0, Color("ffe94a"))
-		c.draw_string(mono, p + Vector2(7, 4), "%s#%s" % [pl.nick, pl.tag], HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color("ffe94a"))
+		_map_label(c, used, p + Vector2(7, 4), "%s#%s" % [pl.nick, pl.tag], 12, Color("ffe94a"))
 	# you: an arrow pointing the way you face
 	var fwd := Vector2(-sin(yaw), -cos(yaw))
 	var side := Vector2(-fwd.y, fwd.x)
 	c.draw_colored_polygon(PackedVector2Array([mid + fwd * 12, mid - fwd * 7 + side * 7, mid - fwd * 7 - side * 7]), Color.WHITE)
-	c.draw_string(mono, Vector2(16, 28), "MAP   north is up   M closes", HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color("7ef9ff"))
-	c.draw_string(mono, Vector2(16, 48), "you: chunk %d, %d" % [cx, cz], HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color("7ef9ff"))
+	c.draw_string(mono, Vector2(16, 28), "MAP   north is up   M closes   - and = zoom   0 fits", HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color("7ef9ff"))
+	c.draw_string(mono, Vector2(16, 48), "you: chunk %d, %d      one square is %d m      %d squares remembered" % [cx, cz, int(Terrain.SIZE), seen.size()],
+		HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color("7ef9ff"))
+	c.draw_string(mono, Vector2(16, size.y - 14), "S spawn   P your plot   p plot you can build in   L landmark   J job   j your job   F friend   T party   G gate   square: shop",
+		HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color("6f7a99"))
+	far.sort_custom(func(a, b): return a[0] < b[0])
 	var y := 78.0
-	c.draw_string(mono, Vector2(16, y), "GATES", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color("ff2e97"))
-	for g in map_gates:
+	if not far.is_empty():
+		c.draw_string(mono, Vector2(16, y), "OFF THE MAP, NEAREST FIRST", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color("ff2e97"))
+	for f in far:
 		y += 17.0
-		if y > size.y - 20.0:
+		if y > size.y - 40.0:
 			break
-		var d := Vector2(float(g[1] - cx), float(g[2] - cz)) * Terrain.SIZE
-		var where := "here"
-		if d.length() > Terrain.SIZE:
-			where = "%s  %s" % [_nice_distance(d.length()), DIRS[posmod(int(round(atan2(d.x, -d.y) / (TAU / 8.0))), 8)]]
-		c.draw_string(mono, Vector2(16, y), "%-14s %s" % [g[0], where], HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color("ffd0ec"))
+		c.draw_string(mono, Vector2(16, y), f[1], HORIZONTAL_ALIGNMENT_LEFT, -1, 12, f[2])
+
+
+## - and = zoom the map; 0 goes back to fitting what is loaded.
+func _map_key(code: int) -> bool:
+	var fit := minf(map_view.size.x, map_view.size.y) / (view_radius * 2 + 3.0)
+	var now := map_zoom if map_zoom > 0.0 else fit
+	match code:
+		KEY_MINUS, KEY_KP_SUBTRACT:
+			map_zoom = maxf(now / 1.5, 1.5)
+		KEY_EQUAL, KEY_PLUS, KEY_KP_ADD:
+			map_zoom = minf(now * 1.5, 96.0)
+		KEY_0, KEY_KP_0:
+			map_zoom = 0.0
+		_:
+			return false
+	return true
+
+
+# ---------------------------------------------------------- guided start
+
+var tut_step := -1          # -1: not showing
+var tut_done := false       # finished or switched off, remembered in settings
+var tut_box: PanelContainer
+var tut_label: Label
+var tut_from := Vector3.ZERO
+var tut_flash := 0.0
+
+const TUT_STEPS := [  # [what to do (with %s for keys), how it is noticed]
+	["Move the mouse to look around.\nWalk with %s %s %s %s.", "walk"],
+	["Press %s to fly, then hold %s to rise.\n%s again lands you.", "fly"],
+	["Press 7 for the build tool and %s to\nchoose a piece. Click to place it.", "place"],
+	["Place a switch and a door. Press 8 for\nthe wire tool, then click one and the other.", "wire"],
+	["Press 1 to put the tools away, look at\nthe switch and press %s.", "use"],
+	["Place a computer and press %s on it.\nPick one from Examples, then press Run.", "run"],
+	["Press %s for the map: it remembers\nwhere you have been.", "map"],
+]
+
+
+func _tut_keys(step: int) -> Array:
+	var name := func(act: String) -> String: return Menus.key_name(int(binds.get(act, 0)))
+	match step:
+		0: return [name.call("forward"), name.call("left"), name.call("back"), name.call("right")]
+		1: return [name.call("fly"), name.call("jump"), name.call("fly")]
+		2: return [name.call("picker")]
+		4, 5: return [name.call("use")]
+		6: return [name.call("map")]
+	return []
+
+
+func _tut_show() -> void:
+	if tut_box == null:
+		return
+	tut_box.visible = tut_step >= 0 and in_world
+	if tut_step < 0:
+		return
+	if tut_step >= TUT_STEPS.size():
+		tut_label.text = "That is the start.\n/help lists the rest: money, jobs,\nshops, friends, radios.   /tutorial shows this again."
+		return
+	tut_label.text = "GETTING STARTED  %d of %d\n%s\n/tutorial off hides this" % [tut_step + 1, TUT_STEPS.size(), TUT_STEPS[tut_step][0] % _tut_keys(tut_step)]
+
+
+## Something happened that a step may be waiting for.
+func _tut_note(what: String) -> void:
+	if tut_step < 0 or tut_step >= TUT_STEPS.size() or TUT_STEPS[tut_step][1] != what:
+		return
+	tut_step += 1
+	tut_flash = 1.0
+	if tut_step >= TUT_STEPS.size():
+		tut_done = true
+		_save_settings()
+		get_tree().create_timer(12.0).timeout.connect(func():
+			if tut_step >= TUT_STEPS.size():
+				tut_step = -1
+				_tut_show())
+	_tut_show()
+
+
+func _tut_sent(type: int) -> void:
+	match type:
+		Net.PLACE: _tut_note("place")
+		Net.WIRE: _tut_note("wire")
+		Net.USE: _tut_note("use")
+		Net.SET_TEXT: _tut_note("run")
+
+
+func _tut_tick(delta: float) -> void:
+	if tut_step < 0 or tut_box == null:
+		return
+	if tut_flash > 0.0:
+		tut_flash = maxf(tut_flash - delta, 0.0)
+		tut_box.modulate = Color(1, 1, 1).lerp(Color(0.6, 1.0, 0.7), tut_flash)
+	if tut_step == 0 and Vector2(pos.x - tut_from.x, pos.z - tut_from.z).length() > 5.0:
+		_tut_note("walk")
+	elif tut_step == 1 and flying and pos.y > _ground_at(pos.x, pos.z) + 3.0:
+		_tut_note("fly")
+	elif tut_step == 6 and map_view.visible:
+		_tut_note("map")
+
+
+func _tutorial_command(arg: String) -> void:
+	if arg == "off" or arg == "hide" or arg == "stop":
+		tut_step = -1
+		tut_done = true
+		_save_settings()
+		_say("* guided start hidden.   /tutorial shows it again")
+	else:
+		tut_step = 0
+		tut_from = pos
+		_say("* guided start: follow the box on the right.   /tutorial off hides it")
+	_tut_show()
 
 
 static func _nice_distance(m: float) -> String:
@@ -5448,6 +5836,7 @@ func _build_some() -> void:
 			world.add_child(mi)
 			chunks[k] = {"cx": item[0], "cz": item[1], "h": item[2], "node": mi, "objs": item[3],
 				"mask": item[4], "obj_node": null, "labels": null, "flora": null, "water": null, "dirty": not item[3].is_empty()}
+		_seen_note(k, item[0], item[1], item[2])
 		chunks[k].node.set_surface_override_material(0, fill_mat)
 		chunks[k].node.set_surface_override_material(1, line_mat)
 		_grow(chunks[k])
@@ -5524,7 +5913,7 @@ func _refresh_objects() -> void:
 				c.movers.add_child(mi)
 				c.mover_list.append([o, mi])
 				continue
-			if o.kind != Objects.COMPUTER and o.kind != Objects.GATE and o.kind != Objects.DISPLAY and o.kind != Objects.SIGN and o.kind != Objects.DISK and o.kind != Objects.TILL and o.kind != Objects.RADIO:
+			if o.kind != Objects.COMPUTER and o.kind != Objects.GATE and o.kind != Objects.DISPLAY and o.kind != Objects.SIGN and o.kind != Objects.DISK and o.kind != Objects.TILL and o.kind != Objects.RADIO and o.kind != Objects.VENDOR:
 				continue
 			if c.labels == null:
 				c.labels = Node3D.new()
@@ -5563,6 +5952,12 @@ func _refresh_objects() -> void:
 			elif o.kind == Objects.TILL:  # the price, where a buyer can read it
 				var spec := Objects.till_spec(o.text)
 				l.text = "(blank till - press E)" if String(o.text).strip_edges() == "" else ("%s %s\n%s" % [_commas(spec.price), money_name, spec.label]).strip_edges()
+				l.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+				l.pixel_size = 0.008
+				l.position = Vector3(o.x, o.y + o.sy + 0.45, o.z)
+			elif o.kind == Objects.VENDOR:  # what is sold and for how much, where a buyer can read it
+				var vend := Objects.vend_spec(o.text)
+				l.text = "(blank vendor - press E)" if String(o.text).strip_edges() == "" else ("%s\n%s %s" % [vend.label, _commas(vend.price), money_name]).strip_edges()
 				l.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 				l.pixel_size = 0.008
 				l.position = Vector3(o.x, o.y + o.sy + 0.45, o.z)

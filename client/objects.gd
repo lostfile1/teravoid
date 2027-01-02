@@ -31,7 +31,8 @@ const DELAY := 27    # logic gate: follows its input <text> seconds later
 const DISK := 28     # text = a Lua module computers nearby can require()
 const TILL := 29     # shop counter: text = price / what for / seconds; E pays, its channel switches on
 const RADIO := 30    # text = a frequency; computers within 16 m broadcast and listen on it
-const KIND_MAX := 30  # keep in step with the server
+const VENDOR := 31   # shop counter that hands something over: text = price / what it is / "build name" or "letter text"
+const KIND_MAX := 31  # keep in step with the server
 
 const PALETTE: Array[Color] = [
 	Color("00e5ff"), Color("ff2e97"), Color("ffe94a"), Color("4dff88"),
@@ -73,6 +74,7 @@ const PIECES := [
 	["disk", DISK, Vector3(1, 0.5, 1)],
 	["till", TILL, Vector3(1, 1.5, 1)],
 	["radio", RADIO, Vector3(1, 1, 0.5)],
+	["vendor", VENDOR, Vector3(1, 2, 1)],
 	# plants you can plant yourself (walk-through, like the wild ones)
 	["palm", PLANT, Vector3(1, 3, 1), 0],
 	["pine", PLANT, Vector3(1, 3, 1), 1],
@@ -285,6 +287,14 @@ static func add_shape(o: Dictionary, lit: bool, verts: PackedVector3Array, cols:
 			extra.append_array([[-hx * 0.5, o.sy, 0], [hx * 0.5, o.sy, 0]])
 			if lit:
 				extra.append_array([[-hx * 0.5, o.sy, -hz * 0.3], [hx * 0.5, o.sy, -hz * 0.3], [-hx * 0.5, o.sy, hz * 0.3], [hx * 0.5, o.sy, hz * 0.3]])
+		VENDOR:  # a window in the upper half, a tray below it, and a coin slot
+			var wy0: float = o.sy * 0.5
+			var wy1: float = o.sy * 0.9
+			extra = [[-hx * 0.7, wy0, -hz], [hx * 0.7, wy0, -hz], [hx * 0.7, wy0, -hz], [hx * 0.7, wy1, -hz],
+				[hx * 0.7, wy1, -hz], [-hx * 0.7, wy1, -hz], [-hx * 0.7, wy1, -hz], [-hx * 0.7, wy0, -hz],
+				[-hx * 0.5, o.sy * 0.12, -hz], [hx * 0.5, o.sy * 0.12, -hz], [-hx * 0.5, o.sy * 0.12, -hz], [-hx * 0.5, o.sy * 0.25, -hz],
+				[hx * 0.5, o.sy * 0.12, -hz], [hx * 0.5, o.sy * 0.25, -hz], [-hx * 0.5, o.sy * 0.25, -hz], [hx * 0.5, o.sy * 0.25, -hz],
+				[hx * 0.85, o.sy * 0.36, -hz], [hx * 0.85, o.sy * 0.44, -hz]]
 		RADIO:  # an aerial, and waves coming off it
 			var top: float = o.sy + 1.2
 			extra = [[hx * 0.6, o.sy, 0], [hx * 0.6, top, 0]]
@@ -487,3 +497,22 @@ static func radio_freq(text: String) -> String:
 		if out.length() >= 24:
 			break
 	return out
+
+
+## A vendor's text: price, what it is, and "build <name>" or "letter <text>".
+static func vend_spec(text: String) -> Dictionary:
+	var lines := text.split("\n")
+	var first := lines[0].strip_edges().replace(",", "") if lines.size() > 0 else ""
+	var price := int(first) if first.is_valid_int() and int(first) > 0 else 0
+	var kind := ""
+	var arg := ""
+	if lines.size() > 2:
+		var third := lines[2].strip_edges()
+		var word := third.get_slice(" ", 0).to_lower()
+		if (word == "build" or word == "letter") and third.length() > word.length() + 1:
+			kind = word
+			arg = third.substr(word.length() + 1).strip_edges()
+	var label := lines[1].strip_edges() if lines.size() > 1 else ""
+	if label == "":
+		label = "a letter" if kind == "letter" else ("%s %s" % [kind, arg]).strip_edges()
+	return {"price": price, "label": label, "kind": kind, "arg": arg}

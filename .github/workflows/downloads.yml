@@ -46,7 +46,7 @@ jobs:
           path: |
             ~/godot
             ~/.local/share/godot/export_templates
-          key: godot-${{ env.GODOT_VERSION }}-linux-windows
+          key: godot-${{ env.GODOT_VERSION }}-linux-windows-macos
 
       - name: Download Godot
         if: steps.godot-cache.outputs.cache-hit != 'true'
@@ -63,6 +63,7 @@ jobs:
             templates/linux_release.x86_64 templates/linux_debug.x86_64 \
             templates/windows_release_x86_64.exe templates/windows_debug_x86_64.exe \
             templates/windows_release_x86_64_console.exe templates/windows_debug_x86_64_console.exe \
+            templates/macos.zip \
             -d ~/.local/share/godot/export_templates/${GODOT_TEMPLATES}
           rm /tmp/godot.zip /tmp/templates.tpz
 

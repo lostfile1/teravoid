@@ -5,8 +5,9 @@ extends RefCounted
 signal connected
 signal disconnected(reason: String)
 signal message(type: int, data: StreamPeerBuffer)
+signal sent(type: int)  # something was sent to the server (the guided start watches for first tries)
 
-const PROTO_VERSION := 19
+const PROTO_VERSION := 20
 
 # client -> server
 const HELLO := 0x01
@@ -61,6 +62,9 @@ const BUILD_PUT := 0x21   # share a blueprint with the server, in parts
 const BUILD_GET := 0x22   # ask for a shared blueprint
 const BUILD_DATA := 0xA1  # a shared blueprint arrives
 const MONEY := 0xA2       # how much money the player has
+const MARKS_ASK := 0x23   # ask for the map's markers
+const MARKS := 0xA3       # plots, landmarks, jobs, friends: the markers on the map
+const GOTO := 0xA4        # a gate leads to another server
 const CERT := 0xA0    # the server's answer: its certificate
 const ERROR_MSG := 0x87
 
@@ -276,6 +280,7 @@ func finish(sp: StreamPeerBuffer) -> void:
 		return
 	var data := sp.data_array
 	data.encode_u32(0, data.size() - 4)
+	sent.emit(data[4])
 	if _tls.put_data(data) != OK:
 		_drop("write error")
 

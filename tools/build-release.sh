@@ -1,6 +1,6 @@
 #!/bin/sh
 # Builds the ready-made downloads into dist/:
-#   the game for Linux and Windows, and the server for Linux, Windows and macOS.
+#   the game for Linux, Windows and macOS, and the server for Linux, Windows and macOS.
 #
 #   tools/build-release.sh 0.1.0
 #
@@ -15,18 +15,21 @@ DIST="$ROOT/dist"
 BUILD="$ROOT/build"
 
 rm -rf "$DIST" "$BUILD"
-mkdir -p "$DIST" "$BUILD/linux" "$BUILD/windows"
+mkdir -p "$DIST" "$BUILD/linux" "$BUILD/windows" "$BUILD/macos"
 
 echo "== the game"
 cd "$ROOT/client"
 # the version shown by the game and written into the Windows file is the one being built
 sed -i -E "s|^config/version=.*|config/version=\"$VERSION\"|" project.godot
 sed -i -E "s|^(application/(file\|product)_version)=.*|\\1=\"$VERSION.0\"|" export_presets.cfg
+sed -i -E "s|^(application/(short_)?version)=.*|\\1=\"$VERSION\"|" export_presets.cfg
 "$GODOT" --headless --path . --import >/dev/null 2>&1 || true
 "$GODOT" --headless --path . --export-release "Linux" >/dev/null 2>&1
 "$GODOT" --headless --path . --export-release "Windows" >/dev/null 2>&1
 test -s "$BUILD/linux/TeraVoid.x86_64" || { echo "the Linux export failed" >&2; exit 1; }
 test -s "$BUILD/windows/TeraVoid.exe" || { echo "the Windows export failed" >&2; exit 1; }
+"$GODOT" --headless --path . --export-release "macOS" >/dev/null 2>&1
+test -s "$BUILD/macos/TeraVoid.zip" || { echo "the macOS export failed" >&2; exit 1; }
 
 pack_game() { # folder name, files...
 	name="$1"; shift
@@ -69,6 +72,33 @@ Your identity key and settings are kept in %APPDATA%\\Godot\\app_userdata\\TeraV
 https://github.com/lostfile1/teravoid
 TXT
 (cd "$BUILD/stage" && zip -qr "$DIST/TeraVoid-$VERSION-windows-x86_64.zip" "TeraVoid-$VERSION-windows-x86_64")
+
+# the Mac game: Godot makes a zip holding TeraVoid.app; a README and the licence go in beside it
+stage="$BUILD/stage/TeraVoid-$VERSION-macos"
+rm -rf "$stage"; mkdir -p "$stage"
+(cd "$stage" && unzip -q "$BUILD/macos/TeraVoid.zip")
+test -x "$stage/TeraVoid.app/Contents/MacOS/TeraVoid" || { echo "the macOS app is not complete" >&2; exit 1; }
+cp "$ROOT/LICENSE" "$stage/LICENSE.txt"
+cat > "$stage/README.txt" <<TXT
+TeraVoid $VERSION for macOS (Apple and Intel chips, macOS 11 or newer on Apple chips)
+
+To play: double-click TeraVoid (move it to Applications if you like).
+
+The first time, macOS will refuse, because the program is not signed by a
+company. Then either
+  - open System Settings, Privacy & Security, scroll down and choose
+    "Open Anyway" next to TeraVoid; or
+  - in Terminal:   xattr -dr com.apple.quarantine /path/to/TeraVoid.app
+
+You need a server to join: a friend's address, one from the server list in
+the game, or your own (download the server from the same page).
+
+Your identity key and settings are kept in
+~/Library/Application Support/Godot/app_userdata/TeraVoid
+
+https://github.com/lostfile1/teravoid
+TXT
+(cd "$BUILD/stage" && zip -qry "$DIST/TeraVoid-$VERSION-macos.zip" "TeraVoid-$VERSION-macos")
 
 echo "== the server"
 cd "$ROOT/server"

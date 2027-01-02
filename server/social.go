@@ -145,7 +145,7 @@ func (s *server) socialLeave(p *player) {
 			}
 		}
 	}
-	s.partyLeave(p, "left the server")
+	s.partyLeave(p, "left the server and")
 }
 
 // pick finds who a friend command names: someone online, else one of the

@@ -201,7 +201,7 @@ func TestParties(t *testing.T) {
 	as(cat, "/party join kat")
 	heard(bob)
 	s.socialLeave(kat) // the leader goes
-	if out := heard(bob); !strings.Contains(out, "kat left the server the party") || !strings.Contains(out, "leads the party now") {
+	if out := heard(bob); !strings.Contains(out, "kat left the server and the party") || !strings.Contains(out, "leads the party now") {
 		t.Fatalf("leader left: %q", out)
 	}
 	if pt := s.partyOf(bob.fp); pt == nil || pt.leader == kat.fp || len(pt.members) != 2 {
