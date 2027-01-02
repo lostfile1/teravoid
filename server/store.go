@@ -47,7 +47,8 @@ const (
 	KindDisk     // holds a Lua module in Text; computers within 16 m can require() it
 	KindTill     // a shop counter: Text is price, what for, seconds; pressing E pays and switches its channel on
 	KindRadio    // Text is a frequency; computers within 16 m broadcast and listen on it
-	kindMax      = KindRadio
+	KindVendor   // a shop counter that hands something over: Text is price, what it is, "build <name>" or "letter <text>"
+	kindMax      = KindVendor
 
 	maxObjectsPerChunk = 2048
 	maxTextLen         = vmMaxSource

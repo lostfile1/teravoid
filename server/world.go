@@ -367,6 +367,24 @@ func gateNames(text string) (name, target string) {
 	return strings.ToLower(strings.TrimSpace(a)), strings.ToLower(strings.TrimSpace(b))
 }
 
+// gateServer: a target that starts with // is another server ("//host" or
+// "//host:port"). far says it is one; addr is "" if the address is not usable.
+func gateServer(target string) (addr string, far bool) {
+	if !strings.HasPrefix(target, "//") {
+		return "", false
+	}
+	addr = strings.TrimSuffix(strings.TrimPrefix(target, "//"), "/")
+	if addr == "" || len(addr) > 80 || strings.HasPrefix(addr, "-") || strings.HasPrefix(addr, ".") {
+		return "", true
+	}
+	for _, r := range addr {
+		if !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '.' || r == '-' || r == ':' || r == '[' || r == ']') {
+			return "", true
+		}
+	}
+	return addr, true
+}
+
 func gateChannel(text string) (uint16, bool) {
 	_, c, ok := strings.Cut(text, "@")
 	n, err := strconv.Atoi(strings.TrimSpace(c))
@@ -585,12 +603,24 @@ func (s *server) use(p *player, cx, cz int64, id uint32) {
 		}
 	case KindTill:
 		s.tillUse(p, objKey{cx, cz, id}, o)
+	case KindVendor:
+		s.vendUse(p, objKey{cx, cz, id}, o)
 	case KindGate:
 		if ch, locked := gateChannel(o.Text); locked && s.channels[ch] == 0 {
 			s.tell(p, "this gate is closed")
 			return
 		}
 		_, target := gateNames(o.Text)
+		if addr, far := gateServer(target); far {
+			if addr == "" {
+				s.tell(p, "this gate's server address is not one: it should look like //play.example.org or //203.0.113.5:4790")
+				return
+			}
+			m := newMsg(MsgGoto) // the game asks the player before going anywhere
+			m.str(addr)
+			p.send(m.done())
+			return
+		}
 		g, ok := s.gates[target]
 		if target == "" || !ok {
 			s.tell(p, "this gate leads nowhere yet")
@@ -639,7 +669,7 @@ func (s *server) setText(p *player, cx, cz int64, id uint32, action uint8, text 
 	o := &cd.Objects[i]
 	k := objKey{cx, cz, id}
 	switch o.Kind {
-	case KindComputer, KindGate, KindTimer, KindDisplay, KindTerminal, KindLift, KindPiston, KindSign, KindCamera, KindSpeaker, KindDelay, KindDisk, KindTill, KindRadio:
+	case KindComputer, KindGate, KindTimer, KindDisplay, KindTerminal, KindLift, KindPiston, KindSign, KindCamera, KindSpeaker, KindDelay, KindDisk, KindTill, KindRadio, KindVendor:
 	default:
 		return
 	}
@@ -649,7 +679,7 @@ func (s *server) setText(p *player, cx, cz int64, id uint32, action uint8, text 
 			s.tell(p, "there is too much program text in this chunk; put this computer a little further away")
 			return
 		}
-		if (o.Kind == KindComputer || o.Kind == KindTill) && o.Text != text {
+		if (o.Kind == KindComputer || o.Kind == KindTill || o.Kind == KindVendor) && o.Text != text {
 			o.Coder = p.fp // whoever writes the program, or sets the price, is the one whose money it handles
 		}
 		o.Text = text
@@ -672,6 +702,15 @@ func (s *server) setText(p *player, cx, cz int64, id uint32, action uint8, text 
 				s.tell(p, fmt.Sprintf("this till asks %s%s, pays you, and switches its wire on for %g seconds.%s", s.money(price), what, secs, wired))
 			default:
 				s.tell(p, "saved, but the economy is switched off on this server, so the till will not take money")
+			}
+		case KindVendor:
+			if strings.TrimSpace(text) == "" {
+			} else if problem := s.vendProblem(o); problem != "" {
+				s.tell(p, "saved, but "+problem)
+			} else if price, _, kind, arg := vendSpec(text); s.ecoReady() {
+				s.tell(p, fmt.Sprintf("this vendor asks %s, pays you, and gives the buyer: %s %s", s.money(price), kind, arg))
+			} else {
+				s.tell(p, "saved, but the economy is switched off on this server, so the vendor will not take money")
 			}
 		case KindRadio:
 			if f := radioFreq(text); f != "" && len(s.radios[f]) >= radioMaxPerFreq && s.radioAt[k] != f {
@@ -926,6 +965,15 @@ func (s *server) command(p *player, text string) {
 	case "/jobs", "/job":
 		s.jobCommand(p, f, text)
 		return
+	case "/radio":
+		s.radioCommand(p, f, text)
+		return
+	case "/friends", "/friend":
+		s.friendCommand(p, f)
+		return
+	case "/party", "/p":
+		s.partyCommand(p, f, text)
+		return
 	case "/motd", "/rules":
 		s.noticeCommand(p, f, text)
 		return
@@ -1065,6 +1113,29 @@ func (s *server) command(p *player, text string) {
 			s.tell(p, "usage: "+f[0]+" <player name, tag or id>")
 			return
 		}
+		if f[0] == "/trust" && strings.EqualFold(f[1], "party") { // everyone in your party, at once
+			pt := s.partyOf(p.fp)
+			if pt == nil {
+				s.tell(p, "you are not in a party (/party invite <name> starts one)")
+				return
+			}
+			if c.Trusted == nil {
+				c.Trusted = map[string]string{}
+			}
+			var names []string
+			for fp := range pt.members {
+				if o := s.online(fp); o != nil && fp != c.Owner {
+					c.Trusted[fp] = o.nick
+					names = append(names, o.nick)
+					if o != p {
+						s.tell(o, p.nick+" has let your party build in their plot")
+					}
+				}
+			}
+			sort.Strings(names)
+			s.tell(p, "your party can now build in this plot: "+strings.Join(names, ", ")+".   /untrust <name> takes one off again")
+			return
+		}
 		if f[0] == "/trust" {
 			o := s.playerNamed(f[1])
 			if o == nil {
@@ -1182,6 +1253,8 @@ func (s *server) command(p *player, text string) {
 		s.tell(p, "exploring: /achievements, /landmarks, /journey      letters: /mail, /mail <name#tag> <message>")
 		s.tell(p, "ranks: /rank shows yours and the others, /perms what a rank can be allowed")
 		if s.ecoReady() {
+			s.tell(p, "friends: /friend add <name>, /friends, /friend go <name>.   parties: /party invite <name>, /p <text> talks to your party, /trust party")
+			s.tell(p, "radio: /radio <text> speaks on a radio you stand by.   map: M")
 			s.tell(p, "jobs: /jobs lists paid work; /job post <reward> <what you want done> posts some; /job shows the rest")
 			s.tell(p, "money: /money (yours, and how it is earned), /pay <name#tag> <amount>, /money log, /money top, /builds buy <name>")
 		}

@@ -297,7 +297,7 @@ var pieceNames = map[uint8]string{KindBox: "box", KindWedge: "wedge", KindComput
 	KindTimer: "timer", KindGate: "gate", KindPlant: "plant", KindDisplay: "display", KindTerminal: "terminal", KindDoor: "door",
 	KindSlider: "slider", KindLift: "lift", KindPiston: "piston", KindSign: "sign", KindSeat: "seat", KindPlate: "pressure plate",
 	KindTripwire: "tripwire", KindCylinder: "cylinder", KindSphere: "sphere", KindArch: "arch", KindCamera: "camera",
-	KindSpeaker: "speaker", KindAnd: "AND gate", KindOr: "OR gate", KindNot: "NOT gate", KindDelay: "delay", KindDisk: "disk", KindTill: "till", KindRadio: "radio"}
+	KindSpeaker: "speaker", KindAnd: "AND gate", KindOr: "OR gate", KindNot: "NOT gate", KindDelay: "delay", KindDisk: "disk", KindTill: "till", KindRadio: "radio", KindVendor: "vendor"}
 
 func pieceName(o *Object) string {
 	if o == nil {

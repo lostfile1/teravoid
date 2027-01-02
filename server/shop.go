@@ -155,53 +155,193 @@ func (s *server) tillUse(p *player, k objKey, o *Object) {
 		s.tell(p, "this till is not wired to anything yet, so it takes no money (wire tool: 8)")
 		return
 	}
+	if s.counterAsk(p, k, o, "till", price, label) {
+		ch, secs := s.tillFire(k)
+		s.tell(p, fmt.Sprintf("your own till, so no money moved. It switched channel %d on for %g seconds. Others would pay %s", ch, secs, s.money(price)))
+	}
+}
+
+// counterAsk is the paying part of pressing E on a till or a vendor: the
+// first press asks, a second press (or /accept) pays. It reports true when
+// the player is the keeper, who pays nothing: the caller then just does the thing.
+func (s *server) counterAsk(p *player, k objKey, o *Object, thing string, price int64, label string) (own bool) {
 	payee := coder(o)
 	if payee == "" {
-		s.tell(p, "this till has no owner to pay")
-		return
+		s.tell(p, "this "+thing+" has no owner to pay")
+		return false
 	}
 	if a := s.eco.asking[p.fp]; a != nil && a.state == 0 && time.Now().Before(a.expires) {
 		if a.till == nil || *a.till != k {
 			s.tell(p, "you are deciding about another payment: /accept or /decline that one first")
-			return
+			return false
 		}
 		if time.Since(a.made) < tillConfirm { // E pressed twice in a hurry is not a yes
-			return
+			return false
 		}
 		s.acceptAsk(p, a)
-		return
+		return false
 	}
 	if payee == p.fp {
-		ch, secs := s.tillFire(k)
-		s.tell(p, fmt.Sprintf("your own till, so no money moved. It switched channel %d on for %g seconds. Others would pay %s", ch, secs, s.money(price)))
-		return
+		return true
 	}
 	if have := s.acct(p.fp, p.nick).Balance; have < price {
 		s.tell(p, fmt.Sprintf("that costs %s and you have %s", s.money(price), s.money(have)))
-		return
+		return false
 	}
 	s.eco.nextAsk++
 	key := k
-	a := &ask{id: s.eco.nextAsk, player: p.fp, payee: payee, amount: price, what: label, from: "a till", till: &key,
+	a := &ask{id: s.eco.nextAsk, player: p.fp, payee: payee, amount: price, what: label, from: "a " + thing, till: &key, text: o.Text,
 		made: time.Now(), expires: time.Now().Add(ecoAskSeconds * time.Second)}
 	s.eco.asks[a.id], s.eco.asking[p.fp] = a, a
-	line := fmt.Sprintf("this till (run by %s) asks %s", s.label(payee), s.money(price))
+	line := fmt.Sprintf("this %s (run by %s) asks %s", thing, s.label(payee), s.money(price))
 	if label != "" {
 		line += ": " + label
 	}
 	s.toast(p, 4, s.money(price)+"?", line+".  E again or /accept to pay")
 	s.tell(p, line+".   Press E again or type /accept to pay; /decline to refuse. You have "+s.money(s.acct(p.fp, p.nick).Balance))
+	return false
 }
 
-// tillStill says whether the till an ask was made at is still what the player agreed to.
-func (s *server) tillStill(a *ask) bool {
+// counterStill says whether the till or vendor an ask was made at is still
+// exactly what the player agreed to: same text, same keeper, and for a till still wired.
+func (s *server) counterStill(a *ask) bool {
 	cd, i := s.findObj(a.till.cx, a.till.cz, a.till.id)
 	if cd == nil {
 		return false
 	}
 	o := &cd.Objects[i]
-	price, _, _ := tillSpec(o.Text)
-	return o.Kind == KindTill && o.Ch != 0 && price == a.amount && coder(o) == a.payee
+	if o.Text != a.text || coder(o) != a.payee {
+		return false
+	}
+	return o.Kind == KindVendor || (o.Kind == KindTill && o.Ch != 0)
+}
+
+// counterPaid hands over what was paid for.
+func (s *server) counterPaid(p *player, a *ask) {
+	cd, i := s.findObj(a.till.cx, a.till.cz, a.till.id)
+	if cd == nil {
+		return
+	}
+	if cd.Objects[i].Kind == KindVendor {
+		s.vendGive(p, &cd.Objects[i])
+		return
+	}
+	s.tillFire(*a.till)
+}
+
+// ---------- vendors ----------
+
+// A vendor hands something over instead of switching a wire. Its text:
+//
+//	40
+//	Plans for my tower
+//	build tower
+//
+// The third line is "build <name>" (a build its keeper shared with the
+// server: the buyer can fetch it from then on) or "letter <text>" (the text
+// is given to the buyer and left in their mailbox: a ticket, a code, a clue).
+func vendSpec(text string) (price int64, label, kind, arg string) {
+	lines := strings.Split(text, "\n")
+	if len(lines) > 0 {
+		if n, ok := parseAmount(strings.TrimSpace(lines[0])); ok && n > 0 {
+			price = n
+		}
+	}
+	if len(lines) > 1 {
+		label = cleanText(lines[1], tillLabelLen, false)
+	}
+	if len(lines) > 2 {
+		word, rest, _ := strings.Cut(strings.TrimSpace(lines[2]), " ")
+		switch strings.ToLower(word) {
+		case "build":
+			kind, arg = "build", buildName(strings.TrimSpace(rest))
+		case "letter":
+			kind, arg = "letter", cleanText(strings.TrimSpace(rest), mailMaxText, false)
+		}
+		if arg == "" {
+			kind = ""
+		}
+	}
+	return
+}
+
+// vendProblem says what is wrong with a vendor's text, or "".
+func (s *server) vendProblem(o *Object) string {
+	price, _, kind, arg := vendSpec(o.Text)
+	switch {
+	case price <= 0:
+		return "the first line has to be the price, a whole number like 40"
+	case kind == "":
+		return "the third line says what is sold: 'build <name>' for a build you shared (/bp share), or 'letter <text>' for a note handed to the buyer"
+	case kind == "build":
+		m := s.buildIndex()[arg]
+		if m == nil {
+			return "there is no shared build called '" + arg + "' on this server (/bp share <name> shares one)"
+		}
+		if m.AuthorFp != coder(o) {
+			return "only the player who shared '" + arg + "' can sell it"
+		}
+	}
+	return ""
+}
+
+// vendUse is a player pressing E on a vendor.
+func (s *server) vendUse(p *player, k objKey, o *Object) {
+	if !s.ecoReady() {
+		s.tell(p, "vendors need the economy, which is switched off on this server")
+		return
+	}
+	if strings.TrimSpace(o.Text) == "" {
+		s.tell(p, "this vendor sells nothing yet. Look at it and type /edit: first line the price, second what it is, third 'build <name>' or 'letter <text>'")
+		return
+	}
+	if problem := s.vendProblem(o); problem != "" {
+		s.tell(p, "this vendor is not set up right: "+problem)
+		return
+	}
+	price, label, kind, arg := vendSpec(o.Text)
+	if kind == "build" && coder(o) != p.fp && s.bought(arg, p.fp) {
+		s.tell(p, fmt.Sprintf("you already own the build '%s'; here it is again, free", arg))
+		s.buildFetch(p, arg)
+		return
+	}
+	if label == "" {
+		label = kind + " " + arg
+		if kind == "letter" {
+			label = "a letter"
+		}
+	}
+	if s.counterAsk(p, k, o, "vendor", price, label) {
+		s.tell(p, fmt.Sprintf("your own vendor, so no money moved. Others pay %s and get: %s %s", s.money(price), kind, arg))
+	}
+}
+
+// vendGive hands a buyer what a vendor sells.
+func (s *server) vendGive(p *player, o *Object) {
+	_, _, kind, arg := vendSpec(o.Text)
+	switch kind {
+	case "build":
+		if !s.bought(arg, p.fp) {
+			s.eco.Bought[arg] = append(s.eco.Bought[arg], p.fp)
+			s.eco.dirty = true
+		}
+		s.tell(p, fmt.Sprintf("the build '%s' is yours: it is in your blueprints now, and /bp get %s fetches it again any time", arg, arg))
+		s.buildFetch(p, arg)
+	case "letter":
+		from := s.label(coder(o))
+		s.postLetter(p.fp, from, coder(o), arg)
+		s.tell(p, "the vendor hands you a letter (it is in your /mail too): "+arg)
+	}
+}
+
+// postLetter leaves a letter in a mailbox without the limits of /mail: for things the reader asked for.
+func (s *server) postLetter(to, from, fromFp, text string) {
+	box := s.loadMail(to)
+	box.Letters = append(box.Letters, letter{From: from, FromFp: fromFp, Text: text, When: time.Now(), Read: true})
+	for len(box.Letters) > mailMaxKept {
+		box.Letters = box.Letters[1:]
+	}
+	s.saveMail(to, box)
 }
 
 // ---------- radios ----------
@@ -305,11 +445,15 @@ func (s *server) radiosNear(k objKey) []string {
 	return out
 }
 
-// broadcast sends a message from the computer at k on a frequency: to every
-// running computer in reach of a radio tuned to it, and to players standing
-// by one. It returns how many computers got it.
-func (s *server) radioSend(k objKey, freq, msg string) int {
-	got := map[objKey]bool{k: true} // not back to the sender
+// radioSend puts a message on a frequency: to every running computer in
+// reach of a radio tuned to it (but not back to the computer at from), and to
+// players standing by one. A radio repeats computers out loud once a second
+// at most; what a player says (loud) is always heard.
+func (s *server) radioSend(from *objKey, freq, msg string, loud bool) int {
+	got := map[objKey]bool{}
+	if from != nil {
+		got[*from] = true
+	}
 	told := map[uint32]bool{}
 	line := chatMsg("[radio "+freq+"]", msg)
 	now := time.Now()
@@ -332,24 +476,90 @@ func (s *server) radioSend(k objKey, freq, msg string) int {
 			vm.Deliver("radio:"+freq, msg)
 			n++
 		}
-		if now.Sub(s.radioSpoke[rk]) < time.Second { // a radio says one thing a second out loud
+		if !loud && now.Sub(s.radioSpoke[rk]) < time.Second {
 			continue
 		}
 		for _, p := range s.players {
-			if told[p.id] || !near(p.cx, rk.cx, 1) || !near(p.cz, rk.cz, 1) {
+			if told[p.id] || !s.hears(p, rk, &r) {
 				continue
 			}
-			dx := float64(p.cx-rk.cx)*ChunkSize + float64(p.x) - float64(r.X)/4
-			dz := float64(p.cz-rk.cz)*ChunkSize + float64(p.z) - float64(r.Z)/4
-			dy := float64(p.y) - float64(r.Y)/4
-			if dx*dx+dy*dy+dz*dz <= radioHear*radioHear {
-				told[p.id] = true
-				s.radioSpoke[rk] = now
-				p.send(line)
-			}
+			told[p.id] = true
+			s.radioSpoke[rk] = now
+			p.send(line)
 		}
 	}
 	return n
+}
+
+// hears: the player stands close enough to this radio to hear it.
+func (s *server) hears(p *player, rk objKey, r *Object) bool {
+	if !near(p.cx, rk.cx, 1) || !near(p.cz, rk.cz, 1) {
+		return false
+	}
+	dx := float64(p.cx-rk.cx)*ChunkSize + float64(p.x) - float64(r.X)/4
+	dz := float64(p.cz-rk.cz)*ChunkSize + float64(p.z) - float64(r.Z)/4
+	dy := float64(p.y) - float64(r.Y)/4
+	return dx*dx+dy*dy+dz*dz <= radioHear*radioHear
+}
+
+// radioCommand is /radio: a player speaking on the radio they stand by.
+//
+//	/radio hello            on the nearest radio's frequency
+//	/radio market hello     on that one, if a radio here is tuned to it
+func (s *server) radioCommand(p *player, f []string, text string) {
+	var here []string // the frequencies in earshot
+	seen := map[string]bool{}
+	for dz := int64(-1); dz <= 1; dz++ {
+		for dx := int64(-1); dx <= 1; dx++ {
+			c := s.store.Get(p.cx+dx, p.cz+dz)
+			if c == nil {
+				continue
+			}
+			for j := range c.Objects {
+				o := &c.Objects[j]
+				rk := objKey{p.cx + dx, p.cz + dz, o.ID}
+				if fq, tuned := s.radioAt[rk]; o.Kind == KindRadio && tuned && !seen[fq] && s.hears(p, rk, o) {
+					seen[fq] = true
+					here = append(here, fq)
+				}
+			}
+		}
+	}
+	sort.Strings(here)
+	if len(f) < 2 {
+		if len(here) == 0 {
+			s.tell(p, "/radio <text> speaks on a radio you are standing by (within 24 m); there is none here")
+		} else {
+			s.tell(p, "radios here: "+strings.Join(here, ", ")+".   /radio <text> speaks on one; with several, /radio <frequency> <text>")
+		}
+		return
+	}
+	if len(here) == 0 {
+		s.tell(p, "there is no tuned radio within 24 m of you")
+		return
+	}
+	if !s.allowed(p, "chat") {
+		return
+	}
+	if time.Since(p.lastRadio) < time.Second {
+		s.tell(p, "one line a second on the radio")
+		return
+	}
+	body := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(text), f[0]))
+	freq := here[0]
+	if fq := radioFreq(f[1]); len(f) > 2 && seen[fq] {
+		freq = fq
+		body = strings.TrimSpace(strings.TrimPrefix(body, f[1]))
+	} else if len(here) > 1 {
+		s.tell(p, "several radios here: say which, like /radio "+here[0]+" hello   ("+strings.Join(here, ", ")+")")
+		return
+	}
+	body = cleanText(body, radioMsgLen, false)
+	if body == "" {
+		return
+	}
+	p.lastRadio = time.Now()
+	s.radioSend(nil, freq, p.nick+"#"+p.tag+": "+body, true)
 }
 
 // Radio broadcasts from this computer. freq "" means the nearest radio's. "" or why not.
@@ -380,7 +590,7 @@ func (h *compHost) Radio(freq, msg string) string {
 		return "nothing to say"
 	}
 	h.lastRadio = time.Now()
-	s.radioSend(h.key, freq, msg)
+	s.radioSend(&h.key, freq, msg, false)
 	return ""
 }
 

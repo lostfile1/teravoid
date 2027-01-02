@@ -9,7 +9,7 @@ import (
 // str = u16 length + UTF-8. obj = u32 id, u8 kind, i16 x,y,z, u8 rot,
 // u8 sx,sy,sz, u8 color, u16 channel, str text.
 const (
-	ProtoVersion   = 19
+	ProtoVersion   = 20
 	MaxClientFrame = 70 * 1024
 
 	// client -> server
@@ -36,6 +36,7 @@ const (
 	MsgSecure      = 0x20 // the first thing a client sends: start encryption. The server answers MsgCert, then both sides switch to TLS
 	MsgBuildPut    = 0x21 // str name, u32 total bytes, u32 offset, then the bytes of this part: share a blueprint with the server
 	MsgBuildGet    = 0x22 // str name: ask for a shared blueprint
+	MsgMapAsk      = 0x23 // nothing: ask for the map's markers
 	MsgVoice       = 0x13 // u16 n, n bytes of mu-law speech at 16 kHz
 	MsgDirAnnounce = 0x14 // to a directory: str public address of a game server to list
 	MsgDirList     = 0x15 // to a directory: ask for its list
@@ -69,6 +70,8 @@ const (
 	MsgRank       = 0x9B // u32 id, str rank prefix, u8 r, u8 g, u8 b: what to write above a player
 	MsgCert       = 0xA0 // str certificate (PEM): the server's identity, sent unencrypted in answer to MsgSecure
 	MsgBuildData  = 0xA1 // str name, str author, u32 n, n bytes: a shared blueprint (the text of a .tvbp file)
+	MsgMap        = 0xA3 // u16 n, then n times: u8 kind, i64 cx, i64 cz, f32 x, f32 z, str label. Kinds: 0 spawn, 1 your plot, 2 a plot you may build in, 3 a landmark you found, 4 an open job, 5 a friend, 6 someone in your party, 7 a job you took
+	MsgGoto       = 0xA4 // str address: a gate leads to another server; the game asks the player whether to go
 	MsgMoney      = 0xA2 // u8 economy on, i64 balance, str currency name: the player's money, for the screen
 	MsgCreatures  = 0x97 // u8 chunks, each: i64 cx, i64 cz, u8 n, n x (u8 kind, i16 x, i16 y, i16 z in 1/16 m, u8 heading, u8 state)
 )

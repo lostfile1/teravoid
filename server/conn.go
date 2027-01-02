@@ -263,6 +263,7 @@ func (s *server) handle(conn net.Conn) {
 	p.send(weatherMsg(s.weather.sent))
 	s.crownOwner(p)
 	s.ecoJoin(p)
+	s.friendsJoin(p)
 	for _, line := range s.welcome() {
 		s.tell(p, line)
 	}
@@ -335,6 +336,7 @@ func (s *server) handle(conn net.Conn) {
 			delete(s.players, p.id)
 			s.savePlayer(p)
 			s.ecoLeave(p)
+			s.socialLeave(p)
 			for _, vm := range s.comps { // nobody is holding a key down for them any more
 				vm.ReleaseKeys(p.nick + "#" + p.tag)
 			}
@@ -503,6 +505,11 @@ func (s *server) handle(conn net.Conn) {
 			}
 			s.mu.Lock()
 			s.buildPart(p, name, total, offset, part)
+			s.mu.Unlock()
+
+		case MsgMapAsk:
+			s.mu.Lock()
+			s.sendMap(p)
 			s.mu.Unlock()
 
 		case MsgBuildGet:

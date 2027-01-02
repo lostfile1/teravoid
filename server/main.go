@@ -98,6 +98,8 @@ type player struct {
 	lastMail    time.Time
 	lastPay     time.Time
 	lastJob     time.Time
+	lastRadio   time.Time
+	lastMap     time.Time
 	ecoCx       int64 // where they were a minute ago: moving about is what earns the wage
 	ecoCz       int64
 	ecoX        float32
@@ -158,6 +160,8 @@ type server struct {
 	builds     map[string]*buildMeta
 	eco        economy
 	jobs       jobBook
+	friends    friendBook
+	parties    []*party
 	tillOn     map[objKey]tillRun         // tills holding their channel on, and until when
 	radios     map[string]map[objKey]bool // frequency -> the radios tuned to it
 	radioAt    map[objKey]string
@@ -293,6 +297,7 @@ func (s *server) saveAll() {
 	}
 	s.jFlush(true)
 	s.ecoSave()
+	s.saveFriends()
 	s.store.Flush()
 	s.lastSave = time.Now()
 }
@@ -677,6 +682,7 @@ func (s *server) tickLoop() {
 			}
 			if n%(20*30) == 19 {
 				s.ecoSave()
+				s.saveFriends()
 			}
 			if n%(20*3600) == 13 {
 				s.jPrune()

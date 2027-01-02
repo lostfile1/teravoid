@@ -63,6 +63,7 @@ type ask struct {
 	selfTest bool
 	till     *objKey   // asked by a till, not a computer: paying switches its wire on
 	made     time.Time // when a till asked
+	text     string    // what the till or vendor said when it asked
 }
 
 type economy struct {
@@ -534,17 +535,17 @@ func (s *server) acceptAsk(p *player, a *ask) {
 	}
 	thing := "computer " + a.from
 	if a.till != nil {
-		thing = "till"
-		if !s.tillStill(a) { // moved, unwired, repriced or handed over since it asked
+		thing = strings.TrimPrefix(a.from, "a ")
+		if !s.counterStill(a) { // moved, unwired, repriced or handed over since it asked
 			a.state = 2
 			delete(s.eco.asking, a.player)
-			s.tell(p, "that till has changed since it asked. Nothing was paid; press E on it again")
+			s.tell(p, "that "+thing+" has changed since it asked. Nothing was paid; press E on it again")
 			return
 		}
 	}
 	why := a.what
 	if a.till != nil { // so the ledger says where the money changed hands
-		why = strings.TrimSpace("at a till: " + a.what)
+		why = strings.TrimSpace("at " + a.from + ": " + a.what)
 	}
 	if problem := s.transfer(p.fp, a.payee, a.amount, why); problem != "" {
 		s.closeAsk(a, 2)
@@ -555,7 +556,7 @@ func (s *server) acceptAsk(p *player, a *ask) {
 	s.tell(p, fmt.Sprintf("paid %s to %s. You have %s", s.money(a.amount), s.label(a.payee), s.money(s.acct(p.fp, p.nick).Balance)))
 	s.note(a.payee, strings.TrimSuffix(fmt.Sprintf("+%s from %s at your %s: %s", s.money(a.amount), p.nick+"#"+p.tag, thing, a.what), ": "))
 	if a.till != nil {
-		s.tillFire(*a.till)
+		s.counterPaid(p, a)
 	}
 }
 
